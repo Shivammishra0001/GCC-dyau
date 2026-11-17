@@ -48,10 +48,11 @@ export function HeroSection() {
           transition={{ duration: 1.4, ease: easeOut }}
         />
       </div>
-      {/* light, left-weighted gradient only: keeps copy legible without shading the façade */}
-      <div className="absolute inset-y-0 left-0 w-full bg-[linear-gradient(90deg,rgba(8,6,6,0.66)_0%,rgba(8,6,6,0.46)_40%,rgba(8,6,6,0.12)_80%,rgba(8,6,6,0)_100%)] lg:w-[72%] lg:bg-[linear-gradient(90deg,rgba(8,6,6,0.5)_0%,rgba(8,6,6,0.3)_26%,rgba(8,6,6,0)_52%)]" aria-hidden="true" />
-      <div className="absolute inset-x-0 bottom-0 h-[34%] bg-[linear-gradient(180deg,rgba(8,6,6,0)_0%,rgba(8,6,6,0.38)_100%)]" aria-hidden="true" />
-      <div className="absolute inset-x-0 top-0 h-[var(--header-h)] bg-[linear-gradient(180deg,rgba(0,0,0,0.22),rgba(0,0,0,0))]" aria-hidden="true" />
+      {/* Image fade: soft overall dusk tint, deeper at the base, plus the left-weighted copy gradient */}
+      <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(8,6,6,0.18)_0%,rgba(8,6,6,0.22)_45%,rgba(8,6,6,0.62)_100%)]" aria-hidden="true" />
+      <div className="absolute inset-y-0 left-0 w-full bg-[linear-gradient(90deg,rgba(8,6,6,0.6)_0%,rgba(8,6,6,0.4)_40%,rgba(8,6,6,0.1)_80%,rgba(8,6,6,0)_100%)] lg:w-[72%] lg:bg-[linear-gradient(90deg,rgba(8,6,6,0.48)_0%,rgba(8,6,6,0.28)_26%,rgba(8,6,6,0)_52%)]" aria-hidden="true" />
+      {/* fade into the next (white) section */}
+      <div className="absolute inset-x-0 bottom-0 h-24 bg-[linear-gradient(180deg,rgba(255,255,255,0)_10%,rgba(255,255,255,0.18)_100%)]" aria-hidden="true" />
 
       <motion.div className="relative w-full px-[clamp(1rem,4vw,4.5rem)] pt-[calc(var(--header-h)+3rem)] pb-14 md:pb-20" style={reduce ? undefined : { y: copyY, opacity: copyOpacity }}>
         <div className="max-w-2xl">
@@ -79,10 +80,7 @@ export function HeroSection() {
         </div>
       </motion.div>
 
-      <a href="#intro" className="absolute right-[calc(var(--gutter)-0.75rem)] bottom-6 hidden min-w-12 flex-col items-center gap-3 px-3 py-2 text-white/80 hover:text-white md:flex" aria-label="Scroll to introduction">
-        <span className="eyebrow [writing-mode:vertical-rl]">Scroll</span>
-        <span className="scroll-cue relative block h-12 w-px overflow-hidden bg-white/25" aria-hidden="true" />
-      </a>
+     
     </section>
   )
 }
