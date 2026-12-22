@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
 import { footerBlurb, footerColumns, footerNewsletter, legalLinks } from '../../content/navigation'
 import { site } from '../../content/site'
+import { useSiteFacts } from '../../services/siteSettings'
 import { NewsletterForm } from '../../features/contact/NewsletterForm'
 import { Logo } from '../brand/Logo'
 import { Reveal } from '../motion/Reveal'
@@ -13,7 +14,8 @@ import { SocialLinks } from '../ui/SocialIcons'
  * skyline graphic sitting behind the base so it adds no height.
  */
 export function Footer() {
-  const hasSocial = Boolean(site.social.linkedin || site.social.instagram)
+  const facts = useSiteFacts()
+  const hasSocial = facts.hasSocial
   return (
     <footer className="relative isolate overflow-hidden bg-charcoal text-white">
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 opacity-[0.07] md:h-28" aria-hidden="true">
@@ -58,17 +60,17 @@ export function Footer() {
                   Contact us
                 </Link>
               </li>
-              {site.contact.email && (
+              {facts.contact.email && (
                 <li>
-                  <a href={`mailto:${site.contact.email}`} className="link-underline inline-block py-0.5 break-all hover:text-white">
-                    {site.contact.email}
+                  <a href={`mailto:${facts.contact.email}`} className="link-underline inline-block py-0.5 break-all hover:text-white">
+                    {facts.contact.email}
                   </a>
                 </li>
               )}
-              {site.contact.phoneDisplay && (
+              {facts.contact.phoneDisplay && (
                 <li>
-                  <a href={site.contact.phoneHref} className="link-underline inline-block py-0.5 hover:text-white">
-                    {site.contact.phoneDisplay}
+                  <a href={facts.contact.phoneHref} className="link-underline inline-block py-0.5 hover:text-white">
+                    {facts.contact.phoneDisplay}
                   </a>
                 </li>
               )}
@@ -86,6 +88,11 @@ export function Footer() {
                 </Link>
               </li>
             ))}
+            <li>
+              <Link to="/admin/login" className="link-underline inline-block py-1 hover:text-white">
+                Admin Login
+              </Link>
+            </li>
           </ul>
         </div>
       </Reveal>

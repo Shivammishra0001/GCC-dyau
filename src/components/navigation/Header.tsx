@@ -2,7 +2,8 @@ import { ChevronDown, Menu, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 import { headerCta, primaryNav } from '../../content/navigation'
-import { site } from '../../content/site'
+import { useSiteFacts } from '../../services/siteSettings'
+import { track } from '../../services/analytics'
 import { useScrollLock } from '../../hooks/useScrollLock'
 import { cn } from '../../lib/cn'
 import type { NavLinkItem } from '../../types/content'
@@ -13,6 +14,7 @@ import { usePageChrome } from '../layout/PageChrome'
 
 export function Header() {
   const { chrome } = usePageChrome()
+  const facts = useSiteFacts()
   const [scrolled, setScrolled] = useState(false)
   const [menuOpenAt, setMenuOpenAt] = useState<string | null>(null)
   const location = useLocation()
@@ -47,10 +49,10 @@ export function Header() {
         <DesktopNav overlay={overlay} />
 
         <div className="hidden items-center gap-3 lg:flex">
-          <Button to={headerCta.to} size="md">
+          <Button to={headerCta.to} size="md" onClick={() => track('hire_talent_click', { meta: { source: 'header' } })}>
             {headerCta.label}
           </Button>
-          {(site.social.linkedin || site.social.instagram) && (
+          {facts.hasSocial && (
             <>
               <span aria-hidden="true" className={cn('mx-1 h-6 w-px', overlay ? 'bg-white/40' : 'bg-line')} />
               <SocialLinks itemClassName={overlay ? 'text-white hover:bg-white/15' : 'text-ink hover:bg-sand'} />
@@ -196,6 +198,7 @@ function DropdownItem({ item, overlay }: { item: NavLinkItem; overlay: boolean }
 /* ---------------- Mobile ---------------- */
 
 function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const facts = useSiteFacts()
   useScrollLock(open)
   const panelRef = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -256,19 +259,21 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
           })}
         </ul>
         <div className="mt-6 flex flex-col gap-4">
-          <Button to={headerCta.to} size="lg" className="w-full">
+          <Button to={headerCta.to} size="lg" className="w-full" onClick={() => track('hire_talent_click', { meta: { source: 'mobile-menu' } })}>
             {headerCta.label}
           </Button>
-          {(site.social.linkedin || site.social.instagram || site.contact.phoneDisplay) && (
-            <div className="flex items-center justify-between">
-              {(site.social.linkedin || site.social.instagram) && <SocialLinks itemClassName="text-ink hover:bg-sand" />}
-              {site.contact.phoneDisplay && (
-                <a href={site.contact.phoneHref} className="text-sm font-medium">
-                  {site.contact.phoneDisplay}
-                </a>
-              )}
-            </div>
-          )}
+          <div className="flex items-center justify-between">
+            {facts.hasSocial ? <SocialLinks itemClassName="text-ink hover:bg-sand" /> : <span />}
+            {facts.contact.phoneDisplay ? (
+              <a href={facts.contact.phoneHref} className="text-sm font-medium">
+                {facts.contact.phoneDisplay}
+              </a>
+            ) : (
+              <Link to="/admin/login" className="text-sm text-stone hover:text-ink">
+                Admin Login
+              </Link>
+            )}
+          </div>
         </div>
       </nav>
     </div>

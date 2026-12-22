@@ -1,0 +1,373 @@
+/**
+ * End-to-end API workflow against a running server (default http://localhost:8787):
+ * health → unauthenticated admin blocked → login → create+publish job → public listing → apply with PDF
+ * → candidate visible → resume preview/download → status change persists → activity log → logout.
+ * Exits non-zero on the first failed assertion. No mock data: everything round-trips through PostgreSQL.
+ */
+const base = process.env.E2E_BASE ?? `http://localhost:${process.env.PORT ?? 8787}`
+const email = process.env.ADMIN_EMAIL!
+const password = process.env.ADMIN_PASSWORD!
+let cookie = ''
+const H = () => ({ 'x-requested-with': 'fetch', cookie, origin: base })
+const assert = (c: unknown, m: string) => { if (!c) { console.error('FAIL', m); process.exit(1) } console.log('ok  ', m) }
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const j = async (r: Response): Promise<any> => (r.status === 204 ? null : r.json())
+const api = async (path: string, init: RequestInit = {}) => {
+  const r = await fetch(base + path, { ...init, headers: { ...H(), ...(init.headers ?? {}) } })
+  const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0]
+  return r
+}
+import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+const pdf = readFileSync(new URL('./fixtures/sample-cv.pdf', import.meta.url))
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const stamp = Date.now()
+
+assert(((await (await fetch(base + '/api/health')).json()) as { ok: boolean }).ok, 'health')
+assert((await fetch(base + '/api/admin/dashboard', { headers: { 'x-requested-with': 'fetch' } })).status === 401, 'unauthenticated admin request rejected')
+assert((await fetch(base + '/api/admin/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) })).status === 403, 'login without CSRF header rejected')
+let r = await api('/api/admin/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'wrong-password-xx' }) })
+assert(r.status === 401, 'wrong password rejected')
+r = await api('/api/admin/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) })
+assert(r.status === 200 && cookie.startsWith('dy_admin='), 'login sets http-only session cookie')
+assert(((await (await api('/api/admin/auth/me')).json()) as { user: { email: string } }).user.email === email, 'session identifies admin')
+
+// ---- JD upload → background extraction (kicked off early; results asserted after the application flow) ----
+const integrations = await (await api('/api/admin/integrations')).json() as { ai: { configured: boolean; label: string; model: string | null; embeddings: boolean; embedModel: string | null; lightModelEnabled: boolean; lightModel: string | null } }
+const aiLive = integrations.ai.configured
+const embedLive = integrations.ai.embeddings
+console.log(`     AI backend: ${aiLive ? `${integrations.ai.label} · ${integrations.ai.model}` : 'none (rule-based extraction and matching)'} · embeddings: ${embedLive ? integrations.ai.embedModel : 'off'} · light model: ${integrations.ai.lightModelEnabled ? integrations.ai.lightModel : 'off'}`)
+const jdPdf = readFileSync(new URL('./fixtures/sample-jd.pdf', import.meta.url))
+const upload = async (name: string, bytes: Buffer, type = 'application/pdf', extra: Record<string, string> = {}) => { const fd = new FormData(); fd.set('document', new Blob([bytes], { type }), name); for (const [k, v] of Object.entries(extra)) fd.set(k, v); return api('/api/admin/jobs/upload-jd', { method: 'POST', body: fd }) }
+assert((await fetch(base + '/api/admin/jobs/upload-jd', { method: 'POST', headers: { 'x-requested-with': 'fetch' }, body: new FormData() })).status === 401, 'JD upload requires a session')
+assert((await upload('E2E-notes.txt', Buffer.from('plain text'), 'text/plain')).status === 400, 'unsupported file type rejected')
+assert((await upload('E2E-fake.pdf', Buffer.from('MZ\x90\x00 not a pdf'))).status === 400, 'renamed executable rejected as a JD')
+assert((await upload('E2E-empty.pdf', Buffer.alloc(0))).status === 400, 'empty upload rejected')
+assert((await upload('E2E-huge.pdf', Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(11 * 1024 * 1024)]))).status === 413, 'oversized upload (11 MB) rejected')
+r = await upload('E2E-corrupt.pdf', readFileSync(new URL('./fixtures/corrupt.pdf', import.meta.url)))
+const corruptDoc = await j(r) as { id: string }
+assert(r.status === 201, 'corrupt PDF accepted for processing (will fail in extraction)')
+r = await upload('E2E-blank.pdf', readFileSync(new URL('./fixtures/blank-page.pdf', import.meta.url)))
+const blankDoc = await j(r) as { id: string }
+assert(r.status === 201, 'image-only PDF accepted for processing (will fail in extraction)')
+r = await upload('E2E-jd.pdf', jdPdf)
+const jdDoc = await j(r) as { id: string; extraction_status: string; job_id: string | null }
+assert(r.status === 201 && jdDoc.extraction_status === 'queued' && jdDoc.job_id === null, 'JD uploaded, stored privately and queued for extraction')
+r = await upload('E2E-jd-again.pdf', jdPdf)
+assert(r.status === 409 && ((await j(r)) as { details: { documentId: string } }).details.documentId === jdDoc.id, 'duplicate JD upload points at the earlier document')
+
+r = await api('/api/admin/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: `E2E Senior Node.js Engineer ${stamp}`, location: 'Bengaluru', country: 'India', category: 'Technology', employmentType: 'permanent', summary: 'E2E test role', description: 'Build APIs with Node.js, TypeScript and PostgreSQL.', requiredSkills: ['Node.js', 'TypeScript', 'PostgreSQL'], preferredSkills: ['Docker', 'AWS'], minExperienceYears: 4 }) })
+const job = await j(r) as { id: string; slug: string; status: string }
+assert(r.status === 201 && job.status === 'draft', 'job created as draft')
+type ListT = { items: { id: string; slug: string; title: string; summary: string | null; published_at: string }[]; total: number; page: number; limit: number; facets: { countries: string[]; categories: string[] } }
+const list = async (qs = '') => (await (await fetch(base + '/api/jobs' + qs)).json()) as ListT
+assert(!(await list()).items.some((x) => x.id === job.id), 'draft job hidden from public')
+r = await api(`/api/admin/jobs/${job.id}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'published' }) })
+const published = await j(r) as { status: string; published_at: string; slug: string }
+assert(published.status === 'published' && Boolean(published.published_at), 'job published')
+assert((await fetch(base + `/api/jobs/${job.slug}`)).status === 200, 'public job detail by slug')
+
+// ---- Find a Job visibility (the reported bug): default listing, search, order, paging, expiry, unpublish, re-publish ----
+let l = await list()
+assert(l.items[0]?.id === job.id && l.page === 1 && l.limit === 12, 'newly published job is FIRST on the default (empty-search) listing')
+assert((await list('?q=' + encodeURIComponent(`E2E Senior Node.js Engineer ${stamp}`))).items.some((x) => x.id === job.id), 'search by title finds the same job')
+assert((await list('?q=postgresql')).items.some((x) => x.id === job.id), 'search matches required skills')
+assert((await list('?search=' + encodeURIComponent('Node.js'))).items.some((x) => x.id === job.id), '`search` query alias works like `q`')
+assert((await list('?q=zzqqxx-no-such-role')).total === 0 && (await list('?q=zzqqxx-no-such-role')).items.length === 0, 'search with no results returns an empty page, not an error')
+assert((await list('?country=India&category=Technology')).items.some((x) => x.id === job.id) && l.facets.countries.includes('India') && l.facets.categories.includes('Technology'), 'country / category filters and facets from the live set')
+assert((await list('?limit=1')).items.length === 1 && (await list('?limit=1')).items[0].id === job.id && (await list('?limit=1')).total === l.total, 'page size 1 → newest job alone, total unchanged')
+assert((await list('?page=999')).items.length === 0 && (await list('?page=999')).total === l.total, 'page beyond the end is empty but still reports the total')
+assert((await fetch(base + '/api/jobs?limit=0')).status === 400 && (await fetch(base + '/api/jobs?page=abc')).status === 400 && (await fetch(base + '/api/jobs?limit=500')).status === 400, 'invalid paging parameters rejected')
+assert((await fetch(base + '/api/jobs')).headers.get('cache-control') === 'no-store' && (await fetch(base + `/api/jobs/${job.slug}`)).headers.get('cache-control') === 'no-store', 'public listing and detail are never cached')
+r = await api('/api/admin/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: `E2E Expired Role ${stamp}`, location: 'Doha', country: 'Qatar', employmentType: 'contract', description: 'x', closesAt: new Date(Date.now() - 86400000).toISOString() }) })
+const expired = await j(r) as { id: string; slug: string }
+await api(`/api/admin/jobs/${expired.id}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'published' }) })
+assert(!(await list()).items.some((x) => x.id === expired.id) && (await fetch(base + `/api/jobs/${expired.slug}`)).status === 404, 'published job past its closing date is not listed and not openable')
+assert((await api(`/api/admin/jobs/${expired.id}`, { method: 'DELETE' })).status === 204, 'expired test job removed')
+r = await api(`/api/admin/jobs/${job.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: `E2E Senior Node.js Engineer ${stamp}`, location: 'Bengaluru', country: 'India', category: 'Technology', employmentType: 'permanent', summary: 'E2E test role (edited)', description: 'Build APIs with Node.js, TypeScript and PostgreSQL.', requiredSkills: ['Node.js', 'TypeScript', 'PostgreSQL'], preferredSkills: ['Docker', 'AWS'], minExperienceYears: 4 }) })
+assert(r.status === 200 && (await list()).items.find((x) => x.id === job.id)?.summary === 'E2E test role (edited)' && (await j(r) as { slug: string }).slug === job.slug, 'edit is visible in the listing immediately and the URL is unchanged')
+r = await api(`/api/admin/jobs/${job.id}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'paused' }) })
+assert(r.status === 200 && !(await list()).items.some((x) => x.id === job.id) && (await fetch(base + `/api/jobs/${job.slug}`)).status === 404, 'unpublished job leaves the default listing and its page returns 404')
+await sleep(1100)
+r = await api(`/api/admin/jobs/${job.id}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'published' }) })
+const rep = await j(r) as { published_at: string; slug: string }
+assert(new Date(rep.published_at) > new Date(published.published_at) && rep.slug === job.slug, 're-publish stamps a fresh published_at (was the root cause: old date → sorted off the first page) and keeps the slug')
+assert((await list()).items[0]?.id === job.id, 're-published job is first on the default listing again')
+
+const fd = new FormData()
+fd.set('fullName', 'E2E Candidate'); fd.set('email', `e2e-${stamp}@example.com`); fd.set('phone', '+91 98765 43210'); fd.set('coverMessage', 'Automated test application.')
+fd.set('resume', new Blob([pdf], { type: 'application/pdf' }), 'e2e-cv.pdf')
+r = await fetch(base + `/api/jobs/${job.id}/apply`, { method: 'POST', body: fd })
+const app = await r.json() as { ok: boolean; applicationId: string }
+assert(r.status === 201 && app.ok, 'public application with PDF accepted')
+const fd2 = new FormData(); fd2.set('fullName', 'E2E Candidate'); fd2.set('email', `e2e-${stamp}@example.com`); fd2.set('resume', new Blob([pdf], { type: 'application/pdf' }), 'e2e-cv.pdf')
+assert((await fetch(base + `/api/jobs/${job.id}/apply`, { method: 'POST', body: fd2 })).status === 409, 'duplicate application rejected')
+const fd3 = new FormData(); fd3.set('fullName', 'Evil'); fd3.set('email', `evil-${stamp}@example.com`); fd3.set('resume', new Blob([Buffer.from('MZ\x90\x00 not a pdf')]), 'cv.pdf')
+assert((await fetch(base + `/api/jobs/${job.id}/apply`, { method: 'POST', body: fd3 })).status === 400, 'renamed executable rejected by magic-number check')
+
+const detail = await (await api(`/api/admin/applications/${app.applicationId}`)).json() as { status: string; resume_id: string; candidate_id: string; full_name: string }
+assert(detail.status === 'new' && detail.resume_id, 'application stored with status new and linked resume')
+const cands = await (await api(`/api/admin/candidates?q=e2e-${stamp}`)).json() as { items: { id: string }[] }
+assert(cands.items.some((c) => c.id === detail.candidate_id), 'candidate searchable by email')
+r = await api(`/api/admin/resumes/${detail.resume_id}/preview`)
+assert(r.status === 200 && r.headers.get('content-type') === 'application/pdf' && (r.headers.get('content-disposition') ?? '').startsWith('inline'), 'resume preview streams inline PDF')
+r = await api(`/api/admin/resumes/${detail.resume_id}/download`)
+assert((r.headers.get('content-disposition') ?? '').startsWith('attachment') && Buffer.from(await r.arrayBuffer()).equals(pdf), 'resume download returns identical bytes')
+assert((await fetch(base + `/api/admin/resumes/${detail.resume_id}/download`)).status === 401, 'resume download requires session')
+
+// ---- automation: worker extracts the resume, scores it, moves it to review ----
+type ScreeningT = { ai_status: string; ai_score: string | null; evaluations: { provider: string; result: { matched: unknown[]; humanVerification: string[] } }[]; extraction: { status: string; structured: { skills: string[] } } | null }
+let screening = null as ScreeningT | null
+const screenT0 = Date.now()
+while ((!screening || screening.ai_status !== 'completed') && Date.now() - screenT0 < (aiLive ? 15 * 60_000 : 20_000)) { await sleep(aiLive ? 3000 : 500); screening = (await (await api(`/api/admin/applications/${app.applicationId}/screening`)).json()) as ScreeningT }
+assert(screening?.ai_status === 'completed' && screening.evaluations.length >= 1, 'background worker screened the application')
+assert(screening!.extraction?.status === 'completed' && screening!.extraction.structured.skills.includes('node.js'), 'resume text extracted from PDF and skills found')
+assert(aiLive ? Number(screening!.ai_score) >= 40 && screening!.evaluations[0].result.matched.length >= 1 : Number(screening!.ai_score) >= 60 && screening!.evaluations[0].result.matched.length >= 3, `explainable score (${screening!.ai_score}, ${screening!.evaluations[0].provider}) with matched evidence`)
+assert(screening!.evaluations[0].result.humanVerification.length > 0, 'evaluation lists items for human verification')
+// ---- semantic matching (bge-m3): separate signal + discovery + search; only when an embedding model is configured ----
+if (embedLive) {
+  const sem = (screening!.evaluations[0].result as { semantic?: { model: string; cosine: number; score: number } }).semantic
+  assert(sem && sem.model === integrations.ai.embedModel && sem.cosine > 0 && sem.score >= 0 && sem.score <= 100, `semantic similarity attached to the evaluation (${sem?.model} cosine ${sem?.cosine} → ${sem?.score})`)
+  const sim = await (await api(`/api/admin/jobs/${job.id}/semantic-candidates?limit=5`)).json() as { indexed: number; items: { candidate_id: string; applied: boolean; score: number }[] }
+  assert(sim.indexed >= 1 && sim.items.some((c) => c.candidate_id === detail.candidate_id && c.applied), 'similar-candidates discovery for the job ranks the applicant')
+  const q = await (await api('/api/admin/candidates/semantic?q=' + encodeURIComponent('backend engineer who builds Node.js services on PostgreSQL and AWS'))).json() as { items: { candidate_id: string; score: number }[] }
+  assert(q.items[0]?.candidate_id === detail.candidate_id, `semantic CV search ranks the matching candidate first (score ${q.items[0]?.score})`)
+  assert((await api('/api/admin/candidates/semantic?q=x')).status === 400, 'semantic search validates the query')
+  r = await api('/api/admin/candidates/semantic/index', { method: 'POST' })
+  assert(r.status === 202, 'CV indexing backfill can be queued')
+} else {
+  assert((await api(`/api/admin/jobs/${job.id}/semantic-candidates`)).status === 409, 'semantic endpoints report the missing embedding model honestly (409)')
+}
+const afterAi = await (await api(`/api/admin/applications/${app.applicationId}`)).json() as { status: string }
+assert(afterAi.status === 'reviewing', 'application auto-moved to Admin Review')
+const board = await (await api('/api/admin/pipeline?minScore=50')).json() as { items: { id: string; status: string; skills: string[] }[]; stages: string[] }
+assert(board.items.some((c) => c.id === app.applicationId && c.status === 'reviewing'), 'kanban board lists the card under Admin Review with filters applied')
+
+// ---- human approval gate ----
+r = await api(`/api/admin/pipeline/${app.applicationId}/move`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'shortlisted' }) })
+assert(r.status === 409, 'drag to Shortlisted without a decision is rejected server-side')
+r = await api('/api/admin/interviews/schedule', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ applicationId: app.applicationId, scheduledAt: new Date(Date.now() + 2 * 86400000).toISOString(), mode: 'video', round: 'technical' }) })
+assert(r.status === 409, 'interview cannot be scheduled before approval')
+r = await api(`/api/admin/applications/${app.applicationId}/decision`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'approved', reason: 'e2e approval' }) })
+assert(r.status === 200 && (await j(r)).status === 'shortlisted', 'approve decision moves to Shortlisted')
+const again = await (await api(`/api/admin/applications/${app.applicationId}`)).json() as { status: string; history: unknown[]; decisions: { decision: string }[] }
+assert(again.status === 'shortlisted' && again.decisions[0]?.decision === 'approved' && again.history.length >= 3, 'decision recorded with reviewer and history')
+
+// ---- interview scheduling with automation ----
+const meId = ((await (await api('/api/admin/auth/me')).json()) as { user: { id: string } }).user.id
+const when = new Date(Date.now() + 2 * 86400000 + (stamp % 480) * 3600000).toISOString() // unique slot per run so the double-booking guard does not trip on leftovers
+r = await api('/api/admin/interviews/schedule', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ applicationId: app.applicationId, interviewerId: meId, scheduledAt: when, durationMin: 45, mode: 'video', round: 'technical' }) })
+const iv = await j(r) as { id: string; round: string; calendar_status: string }
+assert(r.status === 201 && iv.round === 'technical' && iv.calendar_status === 'none', 'interview scheduled (no Google credentials → calendar_status none)')
+assert((await (await api(`/api/admin/applications/${app.applicationId}`)).json() as { status: string }).status === 'interviewing', 'application moved to Interview Scheduled')
+r = await api('/api/admin/interviews/schedule', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ applicationId: app.applicationId, interviewerId: meId, scheduledAt: when, durationMin: 30, mode: 'video', round: 'hr' }) })
+assert(r.status === 409, 'double booking the same interviewer is rejected')
+await sleep(2500)
+const jobs = await (await api('/api/admin/automation/jobs?limit=100')).json() as { items: { type: string; status: string; idempotency_key: string }[] }
+assert(jobs.items.some((x) => x.type === 'interview_reminder' && x.status === 'queued' && (x.idempotency_key ?? '').includes(iv.id)), 'reminder jobs queued for the interview')
+const deliveries = await (await api(`/api/admin/communications/deliveries?relatedId=${app.applicationId}`)).json() as { items: { template_key: string; status: string }[] }
+for (const k of ['application_received', 'candidate_shortlisted']) assert(deliveries.items.some((d) => d.template_key === k), `email delivery row for ${k}`)
+const ivMail = await (await api(`/api/admin/communications/deliveries?relatedId=${iv.id}`)).json() as { items: { template_key: string; status: string }[] }
+assert(ivMail.items.some((d) => d.template_key === 'interview_invitation'), 'interview invitation queued after approval + scheduling')
+assert(deliveries.items.every((d) => d.status !== 'sent'), 'no email claimed as sent without a provider (EMAIL_PROVIDER=none → skipped)')
+r = await api(`/api/admin/interviews/${iv.id}/close`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'completed' }) })
+assert(r.status === 200 && (await (await api(`/api/admin/applications/${app.applicationId}`)).json() as { status: string }).status === 'interviewed', 'completing the interview moves to Interview Completed')
+r = await api(`/api/admin/pipeline/${app.applicationId}/move`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'hired' }) })
+assert(r.status === 200, 'interviewed → hired allowed')
+
+
+// ---- JD extraction result → reviewable draft → admin edits → publish → public page → Apply Now → unpublish/close ----
+type DocT = { id: string; extraction_status: string; job_id: string | null; extraction_provider: string | null; extraction_model: string | null; needs_review: string[]; error: string | null; ai_error: string | null; extraction_result: { job: { title: string | null; salary: { minimum: number | null } } } | null }
+const waitDoc = async (id: string, maxMs: number) => { let d: DocT | null = null; const t0 = Date.now(); for (;;) { d = (await (await api(`/api/admin/jobs/documents/${id}`)).json()) as DocT; if (d.extraction_status === 'completed' || d.extraction_status === 'failed' || Date.now() - t0 > maxMs) return d; await sleep(1000) } }
+const extractionWait = aiLive ? 15 * 60_000 : 30_000
+const corrupt = await waitDoc(corruptDoc.id, 60_000)
+assert(corrupt.extraction_status === 'failed' && /corrupt|read the document/i.test(corrupt.error ?? '') && corrupt.job_id === null, 'corrupt PDF → failed extraction with a clear error, no job created')
+const blank = await waitDoc(blankDoc.id, 60_000)
+assert(blank.extraction_status === 'failed' && /scanned|no selectable text/i.test(blank.error ?? ''), 'image-only PDF → scanned-document error (OCR not configured)')
+const done = await waitDoc(jdDoc.id, extractionWait)
+assert(done.extraction_status === 'completed' && Boolean(done.job_id), `JD extracted by ${done.extraction_provider}${done.extraction_model ? ` · ${done.extraction_model}` : ''} and a draft job generated`)
+if (done.ai_error) console.log('     note: model failed, rule-based fallback used →', done.ai_error.slice(0, 200))
+assert(done.extraction_result?.job.title === 'Flutter Developer' && done.extraction_result.job.salary.minimum === 25000, 'extraction holds the document facts (title, salary)')
+const jdJobId = done.job_id!
+type JobT = { id: string; slug: string; title: string; status: string; company_name: string | null; salary_min: string | null; salary_max: string | null; salary_currency: string | null; work_mode: string | null; required_skills: string[]; highlights: string[]; urgent: boolean; source_document_id: string | null; source_document_public: boolean; documents: { id: string }[]; published_at: string | null }
+let jdJob = await (await api(`/api/admin/jobs/${jdJobId}`)).json() as JobT
+assert(jdJob.status === 'draft' && jdJob.source_document_id === jdDoc.id && jdJob.documents[0]?.id === jdDoc.id, 'draft is linked to its source document and is NOT published')
+assert(jdJob.title === 'Flutter Developer' && jdJob.company_name === 'Sunbeam World School Society' && Number(jdJob.salary_min) === 25000 && Number(jdJob.salary_max) === 35000 && jdJob.salary_currency === 'INR', 'draft carries company and structured salary from the JD')
+assert(jdJob.work_mode === 'on_site' && jdJob.urgent && jdJob.required_skills.length >= 2, 'draft carries work mode, urgency and skills')
+assert((await fetch(base + `/api/jobs/${jdJob.slug}`)).status === 404, 'generated draft is hidden from the public site')
+const { jobFromRow } = await import('../services/jobDocuments.js')
+const jdTitle = `E2E Flutter Developer ${stamp}`
+r = await api(`/api/admin/jobs/${jdJobId}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...jobFromRow(jdJob as unknown as Record<string, unknown>), title: jdTitle, salaryMax: 36000, requiredSkills: ['Flutter', 'Dart', 'REST', 'Firebase'] }) })
+jdJob = await j(r) as JobT
+assert(r.status === 200 && jdJob.title === jdTitle && Number(jdJob.salary_max) === 36000, 'admin edits to the extracted draft are saved')
+r = await api(`/api/admin/jobs/documents/${jdDoc.id}/apply`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields: ['salaryMax'] }) })
+assert(r.status === 200 && Number(((await j(r)) as JobT).salary_max) === 35000, 'extraction can be re-applied field by field to a draft')
+r = await api(`/api/admin/jobs/${jdJobId}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'published' }) })
+jdJob = await j(r) as JobT
+assert(r.status === 200 && jdJob.status === 'published' && Boolean(jdJob.published_at), 'admin publishes the reviewed draft (explicit approval)')
+r = await api(`/api/admin/jobs/${jdJobId}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'published' }) })
+assert(r.status === 200 && ((await j(r)) as JobT).published_at === jdJob.published_at, 'publishing again is idempotent')
+assert((await api(`/api/admin/jobs/documents/${jdDoc.id}/apply`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status === 409, 'an extraction cannot be applied to a live job')
+const pub = await (await fetch(base + `/api/jobs/${jdJob.slug}`)).json() as JobT & { description: string; education: string[] }
+assert(pub.id === jdJobId && pub.title === jdTitle && pub.company_name === 'Sunbeam World School Society' && Number(pub.salary_min) === 25000 && pub.highlights.includes('Urgently hiring') && pub.education.length >= 1, 'public page data matches the approved record')
+assert(!('source_document_id' in pub) && (await fetch(base + `/api/jobs/${jdJobId}/document`)).status === 404, 'original JD stays private by default')
+assert((await list()).items[0]?.id === jdJobId, 'published JD job is first on Find a Job')
+const fdJd = new FormData(); fdJd.set('fullName', 'E2E Flutter Candidate'); fdJd.set('email', `e2e-flutter-${stamp}@example.com`); fdJd.set('resume', new Blob([pdf], { type: 'application/pdf' }), 'e2e-cv.pdf')
+r = await fetch(base + `/api/jobs/${jdJobId}/apply`, { method: 'POST', body: fdJd })
+const jdApp = await r.json() as { ok: boolean; applicationId: string }
+assert(r.status === 201 && jdApp.ok, 'Apply Now on the generated job accepts an application')
+assert(((await (await api(`/api/admin/applications/${jdApp.applicationId}`)).json()) as { job_id: string }).job_id === jdJobId, 'application is linked to the generated job id')
+assert(((await (await api(`/api/admin/jobs/${jdJobId}`)).json()) as { application_count?: number; documents: unknown[] }).documents.length === 1, 'job detail lists its source document')
+assert(((await (await api('/api/admin/jobs?q=flutter')).json()) as { items: { id: string }[] }).items.some((x) => x.id === jdJobId), 'job list search finds the job')
+assert(((await (await api('/api/admin/jobs?extraction=failed')).json()) as { items: { id: string }[] }).items.every((x) => x.id !== jdJobId), 'failed-extraction filter excludes a successful job')
+assert(((await (await api('/api/admin/jobs?extraction=sourced&status=published')).json()) as { items: { id: string; application_count: number }[] }).items.some((x) => x.id === jdJobId && x.application_count === 1), 'list shows applicant count for the JD job')
+r = await api(`/api/admin/jobs/${jdJobId}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...jobFromRow(jdJob as unknown as Record<string, unknown>), sourceDocumentPublic: true }) })
+assert(r.status === 200, 'admin opts in to publishing the original JD')
+r = await fetch(base + `/api/jobs/${jdJobId}/document`)
+assert(r.status === 200 && r.headers.get('content-type') === 'application/pdf' && Buffer.from(await r.arrayBuffer()).equals(jdPdf), 'original JD served publicly only after opt-in, byte-identical')
+assert((await api(`/api/admin/jobs/documents/${jdDoc.id}/file`)).status === 200, 'admin can view the original JD')
+r = await api(`/api/admin/jobs/${jdJobId}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'paused' }) })
+assert(r.status === 200 && (await fetch(base + `/api/jobs/${jdJob.slug}`)).status === 404, 'unpublished job disappears from the public site')
+const fdLate = new FormData(); fdLate.set('fullName', 'Late'); fdLate.set('email', `e2e-late-${stamp}@example.com`); fdLate.set('resume', new Blob([pdf], { type: 'application/pdf' }), 'cv.pdf')
+assert((await fetch(base + `/api/jobs/${jdJobId}/apply`, { method: 'POST', body: fdLate })).status === 404, 'applications to an unpublished job are refused')
+r = await api(`/api/admin/jobs/${jdJobId}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'closed' }) })
+assert(r.status === 200 && (await fetch(base + `/api/jobs/${jdJobId}/document`)).status === 404, 'closing keeps the record but removes it and its document from the public site')
+assert(((await (await api(`/api/admin/applications/${jdApp.applicationId}`)).json()) as { job_id: string }).job_id === jdJobId, 'existing application preserved after closing')
+r = await api(`/api/admin/jobs/${jdJobId}/duplicate`, { method: 'POST' })
+const copy = await j(r) as JobT
+assert(r.status === 201 && copy.status === 'draft' && copy.title === `Copy of ${jdTitle}` && copy.slug !== jdJob.slug && copy.source_document_id === null, 'duplicate as a new draft')
+assert((await api(`/api/admin/jobs/${copy.id}`, { method: 'DELETE' })).status === 204, 'draft without applications can be deleted')
+r = await api(`/api/admin/jobs/documents/${jdDoc.id}/retry`, { method: 'POST' })
+assert(r.status === 202, 'extraction can be re-run')
+const rerun = await waitDoc(jdDoc.id, extractionWait)
+assert(rerun.extraction_status === 'completed' && ((await (await api(`/api/admin/jobs/${jdJobId}`)).json()) as JobT).title === jdTitle, 're-run completed without changing the job (admin must apply it)')
+
+// ---- Scraping: sources → criteria → background run on the internal database → results → shortlist → history → schedules → cancel ----
+type SrcT = { id: string; status: string; operational: boolean; requires: string[] }
+const srcs = await (await api('/api/admin/scraping/sources')).json() as SrcT[]
+assert(srcs.length === 6 && srcs.find((x) => x.id === 'talent_db')?.operational === true, 'six sources listed; the Talent candidate database is connected')
+assert(srcs.find((x) => x.id === 'indeed')?.status === 'not_supported' && srcs.find((x) => x.id === 'linkedin')?.status === 'authorization_required' && srcs.find((x) => x.id === 'licensed_feed')?.status === 'authorization_required', 'unauthorized platforms are reported honestly, never as connected')
+r = await api('/api/admin/scraping/criteria', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId: job.id }) })
+const crit = await j(r) as { criteria: { titles: string[]; mandatory: string[]; experience: { min: number | null } }; source: string; model: string | null; notes: string[] }
+assert(r.status === 200 && crit.criteria.mandatory.includes('Node.js') && crit.criteria.experience.min === 4 && crit.criteria.titles[0] === `E2E Senior Node.js Engineer ${stamp}`, `criteria generated (${crit.source}${crit.model ? ' · ' + crit.model : ''}) from the JD: mandatory skills and experience preserved`)
+assert((await api('/api/admin/scraping/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId: job.id, sources: ['indeed'], criteria: crit.criteria, maxResults: 10 }) })).status === 202, 'a run on an unsupported source is accepted and will record the reason per source')
+r = await api('/api/admin/scraping/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId: job.id, sources: ['talent_db', 'talent_pool', 'linkedin'], criteria: crit.criteria, maxResults: 10 }) })
+type RunT = { id: string; status: string; discovered: number; evaluated: number; new_matches: number; shortlisted: number; progress: Record<string, { status: string; found: number; error: string | null }>; error: string | null }
+let run = await j(r) as RunT
+assert(r.status === 202 && run.status === 'queued', 'sourcing run queued in the background')
+const runT0 = Date.now()
+while (!['ready_for_review', 'partially_completed', 'failed', 'cancelled'].includes(run.status) && Date.now() - runT0 < (aiLive ? 15 * 60_000 : 60_000)) { await sleep(aiLive ? 3000 : 500); run = (await (await api(`/api/admin/scraping/runs/${run.id}`)).json()) as RunT }
+assert(run.status === 'partially_completed' && run.progress.linkedin.status === 'skipped' && /authorization required/.test(run.progress.linkedin.error ?? ''), `run finished as ${run.status}: LinkedIn skipped with the reason recorded, internal sources searched`)
+assert(run.progress.talent_db.status === 'done' && run.discovered >= 1 && run.evaluated >= 1, `internal database found ${run.discovered} profile(s) and evaluated ${run.evaluated}`)
+type MatchT = { id: string; name: string; status: string; source_id: string; candidate_id: string | null; profile_url: string | null; overall_score: string | null; semantic: { score: number } | null; is_new: boolean; duplicate_of: string | null; has_applied: boolean; skills: string[] }
+const results = await (await api(`/api/admin/scraping/runs/${run.id}/results`)).json() as { items: MatchT[]; total: number }
+const mine = results.items.find((m) => m.candidate_id === detail.candidate_id)
+assert(mine && mine.source_id === 'talent_db' && mine.profile_url === `/admin/candidates/${detail.candidate_id}` && Number(mine.overall_score) >= 40, `the applicant is found by the database source with a genuine internal profile link and an explainable score (${mine?.overall_score})`)
+if (embedLive) assert(mine!.semantic && mine!.semantic.score > 0, 'semantic signal attached to the sourced match')
+const dupRow = (await (await api(`/api/admin/scraping/runs/${run.id}/results?duplicates=true`)).json() as { items: MatchT[] }).items.find((m) => m.candidate_id === detail.candidate_id && m.source_id === 'talent_pool')
+assert(!results.items.some((m) => m.source_id === 'talent_pool' && m.candidate_id === detail.candidate_id) || dupRow?.duplicate_of, 'the same candidate from two internal sources is deduplicated by identifier, not by name')
+const md = await (await api(`/api/admin/scraping/matches/${mine!.id}`)).json() as { evaluation: { matched: unknown[]; summary: string } | null; reviews: unknown[]; usage_restrictions: string | null }
+assert(md.evaluation && md.evaluation.summary.length > 0 && typeof md.usage_restrictions === 'string', 'match detail carries the explainable evaluation and the source data-use terms')
+assert((await api(`/api/admin/scraping/matches/${mine!.id}/review`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'contacted' }) })).status === 409, 'cannot mark contacted before shortlist and contact approval')
+r = await api(`/api/admin/scraping/matches/${mine!.id}/shortlist`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note: 'Strong Node.js background' }) })
+let sm = await j(r) as MatchT & { reviews: { action: string; reviewer_email: string | null }[] }
+assert(r.status === 200 && sm.status === 'shortlisted' && sm.reviews[0].action === 'shortlisted' && sm.reviews[0].reviewer_email === email, 'recruiter shortlists with note; reviewer and time recorded')
+sm = await j(await api(`/api/admin/scraping/matches/${mine!.id}/review`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'contact_approved' }) })) as typeof sm
+assert(sm.status === 'contact_approved', 'contact approval is an explicit recruiter step')
+sm = await j(await api(`/api/admin/scraping/matches/${mine!.id}/review`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'assign', recruiterId: meId }) })) as typeof sm
+assert((sm as unknown as { assigned_recruiter_id: string }).assigned_recruiter_id === meId, 'recruiter assigned to the sourced candidate')
+// listing the shortlist reconciles with real applications: this person genuinely applied, so the state becomes APPLIED (never set by the AI)
+const shortlistAfter = await (await api(`/api/admin/scraping/shortlist?jobId=${job.id}`)).json() as { items: MatchT[] }
+assert(shortlistAfter.items.find((m) => m.id === mine!.id)?.status === 'applied' && mine!.has_applied, 'shortlist lists the candidate, shown as applied because a real application exists')
+const ov = await (await api('/api/admin/scraping/overview')).json() as { runs: number; profiles: number; evaluated: number; shortlisted: number; sources: { id: string; status: string }[] }
+assert(ov.runs >= 2 && ov.profiles >= 1 && ov.evaluated >= 1 && ov.shortlisted >= 1 && ov.sources.length === 6, 'overview counters come from the database')
+assert(((await (await api(`/api/admin/scraping/runs?jobId=${job.id}`)).json()) as { items: { id: string }[] }).items.some((x) => x.id === run.id), 'search history lists the run')
+r = await api(`/api/admin/scraping/runs/${run.id}/complete`, { method: 'POST' })
+assert(r.status === 200 && ((await j(r)) as RunT).status === 'completed', 'recruiter marks the run reviewed → completed')
+r = await api('/api/admin/scraping/schedules', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId: job.id, frequency: 'daily', sources: ['talent_db'], criteria: crit.criteria, maxResults: 20, enabled: true }) })
+const sched = await j(r) as { id: string; next_run_at: string | null }
+assert(r.status === 201 && Boolean(sched.next_run_at), 'daily schedule created with a next run time')
+assert((await api(`/api/admin/scraping/schedules/${sched.id}`, { method: 'DELETE' })).status === 204, 'schedule deleted')
+r = await api('/api/admin/scraping/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId: job.id, sources: ['talent_db'], criteria: crit.criteria, maxResults: 5 }) })
+const run2 = await j(r) as RunT
+r = await api(`/api/admin/scraping/runs/${run2.id}/cancel`, { method: 'POST' })
+assert(r.status === 200 && ['cancelled', 'queued', 'searching', 'normalizing', 'matching'].includes(((await j(r)) as RunT).status), 'cancel requested for a running/queued run')
+let r2 = run2
+for (let i = 0; i < 60 && !['cancelled', 'ready_for_review', 'partially_completed', 'failed'].includes(r2.status); i++) { await sleep(1000); r2 = (await (await api(`/api/admin/scraping/runs/${run2.id}`)).json()) as RunT }
+assert(r2.status === 'cancelled' || r2.status === 'ready_for_review', `second run ended as ${r2.status} (cancelled, or it had already finished its only step)`)
+assert((await api('/api/admin/scraping/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId: job.id, sources: ['bogus'], criteria: crit.criteria }) })).status === 400, 'unknown source rejected')
+
+// ---- Integrations: dashboard-managed settings → validated → applied live (no restart) → checked → audited → reset ----
+type CatT = { mode: string; dedicatedKey: boolean; integrations: { id: string; status: string; detail: string | null; checks: { name: string; ok: boolean }[]; fields: { key: string; kind: string; source: string; set: boolean; value: string | null }[]; lastChangedBy: string | null }[] }
+const cat0 = (await (await api('/api/admin/integrations')).json() as { settings: CatT }).settings
+assert(cat0.mode === 'db' && cat0.integrations.map((i) => i.id).join() === 'ai,email,google,storage,sourcing_feed,linkedin,naukri', 'integrations catalogue lists the seven managed integrations (dashboard mode)')
+assert(cat0.integrations.every((i) => i.fields.filter((f) => f.kind === 'secret').every((f) => f.value === null)), 'secret values are never returned to the browser')
+if (cat0.integrations.find((i) => i.id === 'sourcing_feed')!.fields.some((f) => f.source === 'dashboard')) await api('/api/admin/integrations/sourcing_feed/reset', { method: 'POST' })
+const feed = createServer((rq, rs) => { if (rq.url === '/health') { rs.writeHead(rq.headers.authorization === 'Bearer e2e-token' ? 200 : 401); return rs.end('{}') } rs.writeHead(404); rs.end() })
+await new Promise<void>((ok) => feed.listen(0, '127.0.0.1', () => ok()))
+const feedUrl = `http://127.0.0.1:${(feed.address() as { port: number }).port}`
+r = await api('/api/admin/integrations/sourcing_feed', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: { SOURCING_FEED_URL: feedUrl, SOURCING_FEED_TOKEN: 'e2e-token', SOURCING_FEED_NAME: 'E2E feed' } }) })
+let saved = await j(r) as { changed: string[]; result: { status: string; detail: string }; catalog: CatT }
+assert(r.status === 200 && saved.result.status === 'connected' && saved.changed.length === 3, `licensed feed saved from the dashboard and verified live: ${saved.result.detail}`)
+const feedView = saved.catalog.integrations.find((i) => i.id === 'sourcing_feed')!
+assert(feedView.fields.find((f) => f.key === 'SOURCING_FEED_URL')?.source === 'dashboard' && feedView.fields.find((f) => f.key === 'SOURCING_FEED_TOKEN')?.set === true && feedView.fields.find((f) => f.key === 'SOURCING_FEED_TOKEN')?.value === null && feedView.lastChangedBy === email, 'catalogue shows dashboard as the source, the secret as set but hidden, and who changed it')
+assert((await (await api('/api/admin/scraping/sources?fresh=true')).json() as { id: string; status: string }[]).find((x) => x.id === 'licensed_feed')?.status === 'connected', 'the Scraping module sees the new source as connected without a restart')
+r = await api('/api/admin/integrations/sourcing_feed', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: { SOURCING_FEED_TOKEN: '' } }) })
+saved = await j(r) as typeof saved
+assert(r.status === 200 && saved.changed.length === 0 && saved.result.status === 'connected', 'an empty secret keeps the stored token')
+saved = await j(await api('/api/admin/integrations/sourcing_feed', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: { SOURCING_FEED_TOKEN: 'wrong' } }) })) as typeof saved
+assert(saved.result.status === 'error' && /401/.test(saved.result.detail), 'a rejected credential is reported as an error, never as connected')
+assert((await api('/api/admin/integrations/ai', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: { AI_TIMEOUT_MS: 'soon' } }) })).status === 400, 'field validation (number)')
+assert((await api('/api/admin/integrations/storage', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: { RESUME_STORAGE_PROVIDER: 's3' } }) })).status === 400, 'cross-field validation: s3 without bucket/keys is refused and nothing is applied')
+assert((await api('/api/admin/integrations/ai', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: { EMAIL_FROM: 'x@y.z' } }) })).status === 400, 'a key that belongs to another integration is refused')
+const tested = await j(await api('/api/admin/integrations/ai/test', { method: 'POST' })) as { status: string; checks: { name: string; ok: boolean; detail: string }[] }
+assert(tested.status === (aiLive ? 'connected' : 'not_configured') || tested.status === 'error', `AI connection test runs a real check (${tested.status}: ${tested.checks.map((c) => `${c.name} ${c.ok ? 'ok' : 'FAIL'}`).join(', ') || 'no backend'})`)
+const synced = await j(await api('/api/admin/integrations/sync', { method: 'POST' })) as { results: Record<string, { status: string }> }
+assert(Object.keys(synced.results).length === 7 && synced.results.storage.status === 'connected', 'Sync all re-checks every integration (storage probe is real)')
+r = await api('/api/admin/integrations/sourcing_feed/reset', { method: 'POST' })
+saved = await j(r) as typeof saved
+assert(r.status === 200 && saved.changed.length === 3 && saved.result.status === 'not_configured', 'Reset to environment removes the dashboard values and re-checks')
+assert((await (await api('/api/admin/scraping/sources?fresh=true')).json() as { id: string; status: string }[]).find((x) => x.id === 'licensed_feed')?.status === 'authorization_required', 'the Scraping module reflects the reset immediately')
+feed.close()
+
+// ---- RBAC: a viewer cannot decide, a recruiter cannot manage the team ----
+r = await api('/api/admin/team', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `viewer-${stamp}@example.com`, name: 'E2E Viewer', role: 'viewer' }) })
+const member = await j(r) as { id: string; tempPassword: string }
+assert(r.status === 201 && member.tempPassword.length >= 12, 'team member created with one-time password')
+const adminCookie = cookie; cookie = ''
+r = await api('/api/admin/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `viewer-${stamp}@example.com`, password: member.tempPassword }) })
+assert(r.status === 200, 'viewer can log in')
+assert((await api(`/api/admin/applications/${app.applicationId}/decision`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'rejected' }) })).status === 403, 'viewer cannot record decisions')
+assert((await api('/api/admin/team')).status === 403, 'viewer cannot list team')
+assert((await api(`/api/admin/resumes/${detail.resume_id}/download`)).status === 403, 'viewer cannot download resumes')
+assert((await api('/api/admin/pipeline')).status === 200, 'viewer can read the pipeline')
+assert((await upload('E2E-viewer.pdf', jdPdf)).status === 403, 'viewer cannot upload job descriptions')
+assert((await api('/api/admin/integrations')).status === 200 && (await api('/api/admin/integrations/sourcing_feed', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: { SOURCING_FEED_NAME: 'x' } }) })).status === 403 && (await api('/api/admin/integrations/sync', { method: 'POST' })).status === 403, 'viewer can read integration status but cannot change or sync settings')
+assert((await api('/api/admin/scraping/overview')).status === 200 && (await api('/api/admin/scraping/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId: job.id, sources: ['talent_db'], criteria: crit.criteria }) })).status === 403 && (await api(`/api/admin/scraping/matches/${mine!.id}/shortlist`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status === 403, 'viewer can read sourcing but cannot start runs or shortlist')
+assert((await api(`/api/admin/jobs/${jdJobId}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'published' }) })).status === 403, 'viewer cannot publish jobs')
+await api('/api/admin/auth/logout', { method: 'POST' })
+cookie = adminCookie
+await api(`/api/admin/team/${member.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ is_active: false }) })
+
+const report = await (await api('/api/admin/reports?days=1')).json() as { conversion: { hired: number }; perJob: { id: string }[] }
+assert(report.conversion.hired >= 1 && report.perJob.some((x) => x.id === job.id), 'reports computed from database')
+await fetch(base + '/api/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: 'page_view', path: '/find-a-job' }) })
+const an = await (await api('/api/admin/analytics?days=1')).json() as { totals: { page_views: number } }
+assert(an.totals.page_views >= 1, 'analytics event recorded')
+const act = await (await api('/api/admin/activity?limit=100')).json() as { items: { action: string }[] }
+for (const a of ['application.submitted', 'job.published', 'job.paused', 'job.updated', 'sourcing.run_requested', 'sourcing.shortlisted', 'sourcing.contact_approved', 'sourcing.run_completed', 'integrations.settings_updated', 'integrations.settings_reset', 'integrations.synced', 'job_document.uploaded', 'job.draft_generated', 'job.extraction_applied', 'job.duplicated', 'application.stage_moved', 'screening.approved', 'resume.downloaded', 'interview.scheduled', 'interview.completed', 'team.member_created']) assert(act.items.some((x) => x.action === a), `activity log contains ${a}`)
+await api('/api/admin/auth/logout', { method: 'POST' })
+assert((await fetch(base + '/api/admin/auth/me', { headers: { cookie, 'x-requested-with': 'fetch' } })).status === 401, 'logout invalidates session')
+// leave no test rows behind (the suite's job/candidate/member are recognisable fixtures)
+{
+  const { createPool } = await import('../db/pool.js')
+  const { loadConfig } = await import('../config.js')
+  const { purgeTestData, removeOrphanResumeFiles } = await import('./purge-test-data.js')
+  const config = loadConfig()
+  const db = createPool(config)
+  const removed = await purgeTestData(db)
+  await removeOrphanResumeFiles(db, config)
+  await db.end()
+  assert(removed.jobs >= 2 && removed.candidates >= 1 && removed.job_documents >= 1, 'test data (jobs, candidates, JD documents) purged after the run')
+}
+console.log('\nE2E PASSED')

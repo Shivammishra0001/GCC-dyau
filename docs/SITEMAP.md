@@ -16,6 +16,8 @@ Rule (V2 brief §13): **no empty routes**. A route exists only when it has origi
 | `/contact-us` | Contact Us | BUILT · functional | enquiry form; contact details/map render when supplied | `pages/ContactPage.tsx` |
 | `/insights` | Insights | BUILT | editorial framing, four planned themes, subscribe | `pages/InsightsPage.tsx` |
 | `/privacy-policy` | Privacy Policy | BUILT · interim statement | legal text CONTENT REQUIRED | `pages/PrivacyPolicyPage.tsx` |
+| `/find-a-job/:slug` | Job detail + application form | BUILT · data from PostgreSQL via `/api/jobs` | published jobs only | `pages/JobDetailPage.tsx`, `features/jobs/ApplicationForm.tsx` |
+| `/admin/*` | Admin portal (login, dashboard, jobs incl. JD upload / editor / `:id/preview`, pipeline, screening, automation, team, reports, integrations, communications, candidates, applications, interviews, analytics, activities, content, settings) | BUILT · session-protected, `noindex` | `src/admin/` | `admin/AdminApp.tsx` |
 | `*` | 404 | BUILT | — | `pages/NotFoundPage.tsx` |
 
 ## Not built (awaiting business content)

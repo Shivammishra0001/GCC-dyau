@@ -1,57 +1,63 @@
+import { api, ApiError } from '../lib/api'
+
 /**
- * Form submission service.
- * No backend was supplied with the project. Endpoints are read from environment variables so the
- * forms can be connected without touching UI code:
- *   VITE_FORMS_ENDPOINT       — receives multipart/form-data POSTs for enquiry / hire-talent / job-application
- *   VITE_NEWSLETTER_ENDPOINT  — receives application/json POSTs { email }
- * When an endpoint is missing the UI shows an honest "not connected" state (never a fake success).
+ * Public form submissions go to the site's own API (server/routes/public.ts), which validates,
+ * stores to PostgreSQL inside a transaction and notifies the administrator. There is no fake success path:
+ * `ok: true` is returned only after the server has committed.
  */
-export type FormKind = 'enquiry' | 'hire-talent' | 'job-application' | 'newsletter'
+export type SubmitResult = { ok: true; id?: string } | { ok: false; code: 'network' | 'server' | 'validation' | 'duplicate' | 'not-configured'; message: string }
 
-export type SubmitResult = { ok: true } | { ok: false; code: 'not-configured' | 'network' | 'server'; message: string }
-
-const env = import.meta.env as Record<string, string | undefined>
-
-export function formEndpoint(kind: FormKind): string | undefined {
-  return kind === 'newsletter' ? env.VITE_NEWSLETTER_ENDPOINT : env.VITE_FORMS_ENDPOINT
-}
-
-export function isFormConfigured(kind: FormKind) {
-  return Boolean(formEndpoint(kind))
-}
-
-export async function submitForm(kind: FormKind, data: FormData): Promise<SubmitResult> {
-  const endpoint = formEndpoint(kind)
-  if (!endpoint) {
-    return { ok: false, code: 'not-configured', message: 'Online submission is not connected yet.' }
+function toResult(e: unknown): SubmitResult {
+  if (e instanceof ApiError) {
+    if (e.status === 0) return { ok: false, code: 'network', message: e.message }
+    if (e.status === 409) return { ok: false, code: 'duplicate', message: e.message }
+    if (e.status === 400 || e.status === 413) {
+      const d = e.details as Array<{ path: string; message: string }> | undefined
+      return { ok: false, code: 'validation', message: d?.length ? `${d[0].path}: ${d[0].message}` : e.message }
+    }
+    return { ok: false, code: 'server', message: e.message }
   }
-  data.set('form', kind)
+  return { ok: false, code: 'server', message: 'Something went wrong. Please try again.' }
+}
+
+export async function submitEnquiry(data: FormData): Promise<SubmitResult> {
   try {
-    const res = await fetch(endpoint, { method: 'POST', body: data })
-    if (!res.ok) return { ok: false, code: 'server', message: `The server responded with ${res.status}. Please try again.` }
-    return { ok: true }
-  } catch {
-    return { ok: false, code: 'network', message: 'We could not reach the server. Check your connection and try again.' }
+    const r = await api<{ ok: true; id: string }>('/api/enquiries', { form: data })
+    return { ok: true, id: r.id }
+  } catch (e) {
+    return toResult(e)
+  }
+}
+
+export async function submitEmployerEnquiry(data: FormData): Promise<SubmitResult> {
+  try {
+    const r = await api<{ ok: true; id: string }>('/api/employer-enquiries', { body: Object.fromEntries(data.entries()) })
+    return { ok: true, id: r.id }
+  } catch (e) {
+    return toResult(e)
+  }
+}
+
+export async function submitApplication(jobId: string, data: FormData): Promise<SubmitResult> {
+  try {
+    const r = await api<{ ok: true; applicationId: string }>(`/api/jobs/${encodeURIComponent(jobId)}/apply`, { form: data })
+    return { ok: true, id: r.applicationId }
+  } catch (e) {
+    return toResult(e)
   }
 }
 
 export async function subscribeNewsletter(email: string): Promise<SubmitResult> {
-  const endpoint = formEndpoint('newsletter')
-  if (!endpoint) return { ok: false, code: 'not-configured', message: 'Newsletter sign-up is not connected yet.' }
   try {
-    const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) })
-    if (!res.ok) return { ok: false, code: 'server', message: `The server responded with ${res.status}. Please try again.` }
+    await api('/api/newsletter', { body: { email } })
     return { ok: true }
-  } catch {
-    return { ok: false, code: 'network', message: 'We could not reach the server. Check your connection and try again.' }
+  } catch (e) {
+    return toResult(e)
   }
 }
 
-/** Builds a mailto: fallback so a visitor can still send their message when the endpoint is missing. */
+/** Builds a mailto: fallback shown next to error states when a contact address is known. */
 export function mailtoFallback(to: string, subject: string, lines: Array<[string, string]>) {
-  const body = lines
-    .filter(([, v]) => v && v.trim())
-    .map(([k, v]) => `${k}: ${v}`)
-    .join('\n')
+  const body = lines.filter(([, v]) => v && v.trim()).map(([k, v]) => `${k}: ${v}`).join('\n')
   return `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
 }

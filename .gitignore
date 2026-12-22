@@ -87,3 +87,8 @@ skills-lock.json
 reference/source-pdfs/
 reference/extracted-text/
 reference/pinterest-frames/
+
+# Backend build output and private uploads
+server-dist
+storage/*
+!storage/.gitkeep

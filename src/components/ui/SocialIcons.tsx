@@ -1,5 +1,5 @@
 import { cn } from '../../lib/cn'
-import { site } from '../../content/site'
+import { useSiteFacts } from '../../services/siteSettings'
 
 /** Brand glyphs are kept inline (lucide no longer ships brand icons). */
 export function LinkedInIcon({ className }: { className?: string }) {
@@ -21,16 +21,17 @@ export function InstagramIcon({ className }: { className?: string }) {
 }
 
 export function SocialLinks({ className, itemClassName }: { className?: string; itemClassName?: string }) {
+  const { social } = useSiteFacts()
   const item = cn('inline-flex size-10 items-center justify-center rounded-full transition-colors duration-300', itemClassName)
   return (
     <div className={cn('flex items-center gap-1', className)}>
-      {site.social.linkedin && (
-        <a href={site.social.linkedin} target="_blank" rel="noreferrer" aria-label="Dyau on LinkedIn" className={item}>
+      {social.linkedin && (
+        <a href={social.linkedin} target="_blank" rel="noreferrer" aria-label="Dyau on LinkedIn" className={item}>
           <LinkedInIcon className="size-[1.125rem]" />
         </a>
       )}
-      {site.social.instagram && (
-        <a href={site.social.instagram} target="_blank" rel="noreferrer" aria-label="Dyau on Instagram" className={item}>
+      {social.instagram && (
+        <a href={social.instagram} target="_blank" rel="noreferrer" aria-label="Dyau on Instagram" className={item}>
           <InstagramIcon className="size-5" />
         </a>
       )}

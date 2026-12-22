@@ -1,21 +1,27 @@
 # DYAU — Recruitment & Talent Solutions website
 
-Premium React site for **Dyau (DY)**, a recruitment and talent-solutions consultancy founded in India and serving organisations worldwide. Built to the V2 brief (`DYAU_WEBSITE_AGENT_INSTRUCTIONS_V2.md`): original copy, licensed imagery, no competitor content, no invented facts.
+Premium React site for **Dyau (DY)**, a recruitment and talent-solutions consultancy founded in India and serving organisations worldwide, with a **PostgreSQL-backed admin portal** (`/admin`) for jobs, candidates, applications and resumes, interviews, enquiries, website content and first-party analytics. Built to the V2 brief (`DYAU_WEBSITE_AGENT_INSTRUCTIONS_V2.md`): original copy, licensed imagery, no competitor content, no invented facts.
 
 ## Stack
-React 19 · TypeScript 7 · Vite 8 · **pnpm** (only package manager) · Tailwind CSS v4 (`@tailwindcss/vite`) with tokens in `src/styles/tokens.css` · Motion for React v14 · lucide-react · react-router v8 (data router, lazy routes) · self-hosted Instrument Serif + Manrope.
+**Frontend:** React 19 · TypeScript 7 · Vite 8 · Tailwind CSS v4 · Motion for React v14 · lucide-react · react-router v8 · self-hosted Instrument Serif + Manrope.
+**Backend:** Node 22+ · Express 5 · PostgreSQL 14+ (`pg`, SQL migrations) · express-session + connect-pg-simple · bcryptjs · zod · multer · helmet · express-rate-limit · optional S3/Spaces resume storage. **pnpm** is the only package manager.
 
 ## Commands
 ```bash
-pnpm install        # Node 24 / pnpm 12
-pnpm dev            # http://localhost:5173
-pnpm build          # tsc -b && vite build → dist/
-pnpm preview        # serve the production build
-pnpm lint           # oxlint
+pnpm install          # Node 22+ / pnpm 12
+pnpm db:migrate       # apply SQL migrations (also runs on API start)
+pnpm admin:setup      # create/rotate the administrator from ADMIN_EMAIL / ADMIN_PASSWORD
+pnpm dev              # Vite (5173, proxies /api) + API (8787) together
+pnpm build            # tsc -b && vite build && server build → dist/ + server-dist/
+pnpm start            # production: node server-dist/index.js (serves API + dist/)
+pnpm test             # vitest: unit + supertest integration (needs DATABASE_URL)
+pnpm test:e2e         # scripted end-to-end workflow against a running API (incl. screening, approval gate, scheduling, RBAC); cleans up after itself
+pnpm db:purge-test    # remove test-suite records (--all: every operational record; keeps admins, settings, templates)
+pnpm lint             # oxlint
 ```
 
 ## Environment (`.env`, see `.env.example`)
-`VITE_FORMS_ENDPOINT` (multipart POST for enquiry / hire-talent / job-application) · `VITE_NEWSLETTER_ENDPOINT` (JSON `{ email }`) · `VITE_JOBS_ENDPOINT` (JSON array of roles). Without them the forms show an honest "not connected" state and the job board shows its empty state. Nothing fakes success.
+`DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_ORIGIN`, `RESUME_STORAGE_PROVIDER` (`local`|`db`|`s3`), `JD_MAX_MB` (uploaded job descriptions, default 10), optional email provider, `ADMIN_EMAIL`/`ADMIN_PASSWORD` for provisioning, and the optional automation keys `ANTHROPIC_API_KEY` or `AI_BASE_URL`/`AI_MODEL` (Ollama, Hugging Face — see `docs/AI_MODELS.md`), `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `QUEUE_WORKER`. Nothing secret is prefixed `VITE_`; the SPA talks to its own `/api`. All integration variables can also be managed from Admin → Integrations (encrypted in the database, applied without a restart, `INTEGRATION_SETTINGS=env` to lock — `docs/INTEGRATIONS.md`). See `docs/DEPLOYMENT.md` and `docs/RECRUITMENT_AUTOMATION.md`.
 
 ## Structure
 ```
@@ -25,8 +31,10 @@ src/sections       home/ (one file per homepage section) · shared/ (bands reuse
 src/features       jobs/ · contact/ (forms, contact details, map)
 src/pages          one component per route (composition only)
 src/content        ALL copy and labels — edit text here, never in components
-src/services       forms.ts, jobs.ts (endpoints + honest fallbacks)
+src/services       forms.ts, jobs.ts, analytics.ts, siteSettings.ts (calls to /api)
+src/admin          admin portal: AdminApp (routes), auth (session), api (typed client), pages/, components/
 src/hooks lib styles types
+server/            Express API: config, db (pool, migrations), middleware, services, routes, storage, scripts, tests
 public/assets      hero/ sections/ services/ expertise/ pages/ graphics/
 docs/              SITEMAP · CONTENT_SOURCE_MAP (originality) · BUSINESS_INFORMATION_REQUIRED · DESIGN_SYSTEM · MOTION_GUIDE · ASSET_INVENTORY · QA_REPORT
 reference/         source PDFs and extracted text (structure reference only; not shipped)
@@ -38,11 +46,8 @@ reference/         source PDFs and extracted text (structure reference only; not
 - **Swap the hero image:** `hero.image` in `src/content/homepage.ts`.
 - **Replace a photo:** drop a WebP with the same name into `public/assets/images/...` (see `docs/ASSET_INVENTORY.md`).
 - **Replace the logo:** swap the SVG inside `LogoMark` in `src/components/brand/Logo.tsx`.
-- **Publish roles:** connect `VITE_JOBS_ENDPOINT` or add entries to `src/content/jobs.ts`.
-- **Add testimonials / case studies / team:** create a content file, a section and a route; the V1 components were removed to avoid shipping placeholders.
+- **Publish roles, manage candidates, edit contact details, testimonials, case studies, articles:** sign in at `/admin` (link in the footer). See `docs/ADMIN_SETUP.md`.
 
 ## Deployment
-Deployed on **DigitalOcean App Platform** as a static site (app `gcc`, region BLR), built from `main` of `Shivammishra0001/GCC-dyau` with `pnpm install --frozen-lockfile && pnpm build`, output `dist`, catch-all `index.html` for client-side routing. Every push to `main` redeploys automatically. Live: https://gcc-9muow.ondigitalocean.app
-
-To attach a custom domain, add it under the app's Settings → Domains in the DigitalOcean console and point DNS at the provided CNAME, then set `site.url` in `src/content/site.ts` to the production origin for canonical/OG tags.
+The current DigitalOcean App Platform component (app `gcc`, region BLR, https://gcc-9muow.ondigitalocean.app) is a **static site and must be converted to a Web Service with a PostgreSQL database** for the admin portal to work. Step-by-step instructions, environment variables and the go-live checklist are in `docs/DEPLOYMENT.md`. Related: `docs/DATABASE_SETUP.md`, `docs/ADMIN_SETUP.md`, `docs/RESUME_STORAGE.md`, `docs/BACKEND_ARCHITECTURE.md`, `docs/API_DOCUMENTATION.md`.
 # GCC-dyau

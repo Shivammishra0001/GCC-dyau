@@ -1,13 +1,14 @@
 import { Reveal } from '../components/motion/Reveal'
 import { Seo } from '../components/ui/Seo'
 import { contactPage } from '../content/pages'
-import { site } from '../content/site'
+import { useSiteFacts } from '../services/siteSettings'
 import { ContactDetails } from '../features/contact/ContactDetails'
 import { EnquiryForm } from '../features/contact/EnquiryForm'
 import { OfficeMap } from '../features/contact/OfficeMap'
 import { SocialLinks } from '../components/ui/SocialIcons'
 
 export default function ContactPage() {
+  const facts = useSiteFacts()
   return (
     <>
       <Seo title="Contact Us" description={contactPage.body} path="/contact-us" />
@@ -20,8 +21,8 @@ export default function ContactPage() {
             <div className="mt-8">
               <ContactDetails />
             </div>
-            {(site.social.linkedin || site.social.instagram) && <SocialLinks className="mt-6 -ml-2" itemClassName="text-ink hover:bg-sand" />}
-            {site.contact.map && (
+            {facts.hasSocial && <SocialLinks className="mt-6 -ml-2" itemClassName="text-ink hover:bg-sand" />}
+            {facts.contact.map && (
               <div id="our-office" className="mt-8 scroll-mt-28">
                 <h2 className="display-sm text-ink">{contactPage.officeHeading}</h2>
                 <div className="mt-4">

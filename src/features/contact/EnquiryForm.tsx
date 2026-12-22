@@ -4,11 +4,12 @@ import { FileField } from '../../components/forms/FileField'
 import { FormStatus } from '../../components/forms/FormStatus'
 import { Button } from '../../components/ui/Button'
 import { enquiryForm } from '../../content/pages'
-import { site } from '../../content/site'
 import { useFormSubmit } from '../../hooks/useFormSubmit'
 import { cn } from '../../lib/cn'
 import { validateCv, validateEmail, validateRequired } from '../../lib/validation'
-import { mailtoFallback } from '../../services/forms'
+import { mailtoFallback, submitEnquiry } from '../../services/forms'
+import { useSiteFacts } from '../../services/siteSettings'
+import { track } from '../../services/analytics'
 
 type Audience = 'candidate' | 'employer'
 type Props = { tone?: 'light' | 'dark'; defaultAudience?: Audience; context?: string; className?: string }
@@ -24,7 +25,8 @@ export function EnquiryForm({ tone = 'light', defaultAudience = 'candidate', con
   const [values, setValues] = useState({ fullName: '', email: '', enquiry: '' })
   const [cv, setCv] = useState<File | null>(null)
   const [errors, setErrors] = useState<Record<string, string | null>>({})
-  const { status, result, submit } = useFormSubmit('enquiry')
+  const { status, result, run } = useFormSubmit()
+  const { contact } = useSiteFacts()
   const dark = tone === 'dark'
 
   const validate = () => {
@@ -49,7 +51,9 @@ export function EnquiryForm({ tone = 'light', defaultAudience = 'candidate', con
     const data = new FormData(e.currentTarget)
     data.set('audience', audience)
     if (context) data.set('context', context)
-    await submit(data)
+    if (audience !== 'candidate') data.delete('cv')
+    const r = await run(() => submitEnquiry(data))
+    if (r.ok) track('enquiry_submit', { meta: { audience } })
   }
 
   const tabBtn = (a: Audience, label: string) => (
@@ -77,7 +81,7 @@ export function EnquiryForm({ tone = 'light', defaultAudience = 'candidate', con
     </button>
   )
 
-  const fallback = !site.contact.email ? undefined : mailtoFallback(site.contact.email, `${audience === 'employer' ? 'Hiring' : 'Candidate'} enquiry — Dyau website`, [
+  const fallback = !contact.email ? undefined : mailtoFallback(contact.email, `${audience === 'employer' ? 'Hiring' : 'Candidate'} enquiry — Dyau website`, [
     ['Full name', values.fullName],
     ['Email', values.email],
     ['Enquiry', values.enquiry],
@@ -90,6 +94,7 @@ export function EnquiryForm({ tone = 'light', defaultAudience = 'candidate', con
         {tabBtn('employer', enquiryForm.tabs.employer)}
       </div>
 
+      <input type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" className="hidden" />
       <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${audience}`} className="grid gap-4 sm:grid-cols-2">
         <Input id={`${id}-name`} name="fullName" label={enquiryForm.fields.fullName} placeholder={enquiryForm.fields.fullName} hideLabel autoComplete="name" required tone={tone} value={values.fullName} onChange={(e) => setValues((v) => ({ ...v, fullName: e.target.value }))} error={errors.fullName} />
         <Input id={`${id}-email`} name="email" type="email" inputMode="email" label={enquiryForm.fields.email} placeholder={enquiryForm.fields.email} hideLabel autoComplete="email" required tone={tone} value={values.email} onChange={(e) => setValues((v) => ({ ...v, email: e.target.value }))} error={errors.email} />

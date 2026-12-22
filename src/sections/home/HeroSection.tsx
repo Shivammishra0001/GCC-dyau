@@ -5,6 +5,8 @@ import { useOverlayHeader } from '../../components/layout/PageChrome'
 import { easeOut } from '../../components/motion/motion-config'
 import { Button } from '../../components/ui/Button'
 import { hero, heroImages } from '../../content/homepage'
+import { useSiteFacts } from '../../services/siteSettings'
+import { track } from '../../services/analytics'
 
 const item = {
   hidden: { opacity: 0, y: 22 },
@@ -21,6 +23,10 @@ export function HeroSection() {
   const ref = useRef<HTMLElement>(null)
   const reduce = useReducedMotion()
   const image = heroImages[hero.image]
+  const facts = useSiteFacts()
+  const eyebrow = facts.hero.eyebrow || hero.eyebrow
+  const headingLines = facts.hero.headline ? [facts.hero.headline] : hero.headingLines
+  const body = facts.hero.body || hero.body
   preload(image.src, { as: 'image', fetchPriority: 'high', imageSrcSet: image.srcSet, imageSizes: '100vw' })
 
   const { scrollYProgress } = useScroll({ target: ref, offset: ['start start', 'end start'] })
@@ -57,20 +63,20 @@ export function HeroSection() {
       <motion.div className="relative w-full px-[clamp(1rem,4vw,4.5rem)] pt-[calc(var(--header-h)+3rem)] pb-14 md:pb-20" style={reduce ? undefined : { y: copyY, opacity: copyOpacity }}>
         <div className="max-w-2xl">
           <motion.p className="eyebrow eyebrow-rule text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.6)]" custom={0} variants={item} initial={reduce ? false : 'hidden'} animate="visible">
-            {hero.eyebrow}
+            {eyebrow}
           </motion.p>
           <motion.h1 id="hero-heading" className="display-xl mt-5 text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.7),0_2px_14px_rgba(0,0,0,0.45)]" custom={1} variants={item} initial={reduce ? false : 'hidden'} animate="visible">
-            {hero.headingLines.map((line, i) => (
-              <span key={line} className={i === hero.headingLines.length - 1 ? 'italic' : 'block'}>
+            {headingLines.map((line, i) => (
+              <span key={line} className={i === headingLines.length - 1 ? 'italic' : 'block'}>
                 {line}{' '}
               </span>
             ))}
           </motion.h1>
           <motion.p className="lede mt-6 max-w-xl font-medium text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.75),0_2px_10px_rgba(0,0,0,0.5)]" custom={2} variants={item} initial={reduce ? false : 'hidden'} animate="visible">
-            {hero.body}
+            {body}
           </motion.p>
           <motion.div className="mt-8 flex flex-wrap gap-3" custom={3} variants={item} initial={reduce ? false : 'hidden'} animate="visible">
-            <Button to={hero.primaryCta.to} size="lg" arrow>
+            <Button to={hero.primaryCta.to} size="lg" arrow onClick={() => track('hire_talent_click', { meta: { source: 'hero' } })}>
               {hero.primaryCta.label}
             </Button>
             <Button to={hero.secondaryCta.to} size="lg" variant="outline-light" arrow>

@@ -1,9 +1,9 @@
 import { ExternalLink, MapPin } from 'lucide-react'
-import { site } from '../../content/site'
+import { useSiteFacts } from '../../services/siteSettings'
 
-/** OpenStreetMap embed; renders nothing until an office location is confirmed in content/site.ts. */
+/** OpenStreetMap embed; renders only when the administrator has entered office coordinates. */
 export function OfficeMap() {
-  const m = site.contact.map
+  const m = useSiteFacts().contact.map
   if (!m) return null
   const bbox = `${m.lon - 0.012},${m.lat - 0.008},${m.lon + 0.012},${m.lat + 0.008}`
   return (

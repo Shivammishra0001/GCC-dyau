@@ -1,0 +1,132 @@
+# API Documentation
+
+Base path `/api`. All responses are JSON unless noted. Errors: `{ "error": string, "details"?: [{ path, message }] }`.
+
+## Conventions
+- **Admin endpoints** require the `dy_admin` session cookie (set by login) **and**, for POST/PUT/PATCH/DELETE, the header `X-Requested-With: fetch` plus a same-origin `Origin`/`Referer`. Missing session → `401`; missing header / foreign origin → `403`.
+- Rate limits: `/api/*` 600/min; public writes 20/10 min; events 120/min; login & reset 10/15 min (all per IP).
+- Timestamps are ISO-8601 UTC. IDs are UUIDs.
+
+## Public
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/health` | — | `{ ok: true }` (checks DB) |
+| GET | `/jobs?q&search&country&location&category&page&limit` | — | `{ items: Job[], total, page, limit, facets: { countries[], categories[] } }` — published and not past `closes_at`, **newest publication first**, paged (`limit` 1–50, default 12). `q` (alias `search`) matches title, location, company, category and required skills. Same visibility rule for the default listing and any search. `Cache-Control: no-store` |
+| GET | `/jobs/:idOrSlug` | — | `Job` or 404 |
+| GET | `/jobs/:id/document` | — | the original uploaded JD (PDF/DOCX, inline) **only** when the job is live and an admin switched on `sourceDocumentPublic`; otherwise 404. Never lists or exposes documents of unpublished jobs. |
+| POST | `/jobs/:id/apply` | multipart: `fullName`, `email`, `phone?`, `location?`, `headline?`, `linkedin?`, `coverMessage?`, `resume` (file, PDF/DOC/DOCX ≤ `RESUME_MAX_MB`), `website` (honeypot, must be empty) | `201 { ok, applicationId, jobTitle }` · 400 validation/type mismatch · 404 job not open · 409 already applied · 413 too large |
+| POST | `/enquiries` | multipart: `audience` (candidate\|employer), `fullName`, `email`, `enquiry`, `context?`, `cv?` (candidate only) | `201 { ok, id }` |
+| POST | `/employer-enquiries` | JSON: `name`, `company`, `email`, `phone?`, `location?`, `roles`, `details?` | `201 { ok, id }` |
+| POST | `/newsletter` | JSON `{ email }` | `201 { ok }` (idempotent) |
+| GET | `/content/settings` | — | `SiteSettings` (public, cached 60 s) |
+| GET | `/content/testimonials` · `/content/case-studies` · `/content/articles` | — | published items (bodies omitted from lists) |
+| GET | `/content/case-studies/:slug` · `/content/articles/:slug` | — | item or 404 |
+| POST | `/events` | JSON `{ event, path, referrer?, jobId?, meta? }`; `event` ∈ page_view, job_view, application_start, application_submit, hire_talent_click, employer_enquiry_submit, enquiry_submit | `204`; sets anonymous `dy_vid` (1 y) and `dy_sid` (30 min) cookies |
+
+`Job` fields: `id, slug, title, location, country, category, employment_type (permanent|contract|interim|executive|part_time|internship), salary_range, summary, description, responsibilities, department, required_skills[], preferred_skills[], min_experience_years, max_experience_years, vacancies, status, published_at, closes_at, created_at, updated_at`, plus the structured fields the public job page renders: `company_name, company_description, company_website, company_location, work_mode (on_site|remote|hybrid), salary_min, salary_max, salary_currency, salary_period (hourly|daily|weekly|monthly|yearly), salary_notes, education[], certifications[], languages[], benefits[], technologies[], highlights[], urgent, source_document_public`. Fields the record does not have are `null`/`[]` and the page hides them.
+
+## Admin — authentication (`/api/admin/auth`)
+| Method | Path | Body | Notes |
+|---|---|---|---|
+| POST | `/login` | `{ email, password }` | 200 `{ user }` + session cookie; 401 wrong credentials or locked (5 failures/15 min); 429 rate limited |
+| POST | `/logout` | — | 204 |
+| GET | `/me` | — | `{ user }` or 401 |
+| POST | `/change-password` | `{ currentPassword, newPassword }` (≥ 8 chars) | 200 |
+| POST | `/forgot-password` | `{ email }` | always 200; emails/logs a 30-min reset link |
+| POST | `/reset-password` | `{ token, newPassword }` | 200; invalidates all sessions |
+
+## Admin — data (`/api/admin`, session required)
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/dashboard` | counts, recent applications, pipeline, upcoming interviews |
+| GET | `/analytics?days=30` | totals, daily series, pages, sources, devices, countries, job pages, funnel |
+| GET | `/activity?page&limit&entityType` | audit log (paged) |
+| GET / POST | `/notifications`, `/notifications/read-all` | inbox |
+| GET | `/jobs?page&limit&status&q&extraction` | **paged** `{ items, total }`; `q` searches title / company / location / category; `extraction` ∈ `failed`, `completed`, `processing`, `sourced` (jobs created from an uploaded JD). Items carry `application_count` and the source document's `extraction_status`, `extraction_provider`, `extraction_model`, `source_filename`, `needs_review[]` |
+| POST | `/jobs` | [jobs.manage] create (draft). Body: the fields above in camelCase (`title, location, country, category?, employmentType, salaryRange?, summary?, description, closesAt?, department?, responsibilities?, requiredSkills[], preferredSkills[], minExperienceYears?, maxExperienceYears?, vacancies, assignedRecruiterId?, scoringWeights?, aiScreeningEnabled, companyName?, companyDescription?, companyWebsite?, companyLocation?, workMode?, salaryMin?, salaryMax?, salaryCurrency?, salaryPeriod?, salaryNotes?, education[], certifications[], languages[], benefits[], technologies[], highlights[], urgent, sourceDocumentPublic`) |
+| GET / PUT | `/jobs/:id` | read (with `documents[]` — the uploaded JDs linked to it) / [jobs.manage] update. The slug (public URL) is kept unless the title changes |
+| POST | `/jobs/:id/status` | [jobs.manage] `{ status }` — allowed transitions: draft→published/archived; published→paused/closed/archived; paused→published/closed/archived; closed→published/archived; archived→draft (409 otherwise). **Idempotent**: the current status is returned unchanged with 200. Publishing records `reviewed_by` / `reviewed_at` |
+| POST | `/jobs/:id/duplicate` | [jobs.manage] 201 — new draft "Copy of …" with the same content, new slug, no applications, no source document |
+| DELETE | `/jobs/:id` | [jobs.delete] 204; 409 if it has applications |
+| POST | `/jobs/upload-jd` | [jobs.manage] multipart `document` (PDF/DOCX ≤ `JD_MAX_MB`, magic-number checked), optional `force=true`, `jobId`. Stores the file privately, queues `extract_job_description`, returns `201 JobDocument` (`extraction_status: queued`). `409 { details: { documentId, jobId, jobTitle, jobStatus } }` when the same bytes were uploaded before (unless `force`); 400 type / empty / mismatch; 413 too large |
+| GET | `/jobs/documents/:id` | `JobDocument`: `extraction_status` (`queued → extracting_text → analyzing → structuring → completed | failed`), `extraction_provider` (`anthropic | ollama | openai_compatible | heuristic`), `extraction_model`, `extraction_result` (validated JSON, see `server/services/jdExtraction.ts`), `needs_review[]`, `ai_error` (model failed → rule-based fallback used), `error` (document unreadable / scanned / empty), token counts, linked `job { id, slug, title, status }` |
+| GET | `/jobs/documents/:id/file` | [jobs.manage] streams the original document inline (private; access is logged) |
+| GET | `/jobs/:id/semantic-candidates?limit` | `{ model, indexed, items[] }` — every indexed CV ranked by embedding similarity with the job (`cosine`, `score` 0–100, `applied`). 409 without an embedding model |
+| GET | `/candidates/semantic?q&limit` | semantic CV search for a free-text profile description; same shape. 409 without an embedding model |
+| POST | `/candidates/semantic/index` | [automation.manage] 202 — queues a background pass embedding every parsed CV that has no vector yet |
+| POST | `/jobs/documents/:id/retry` | [jobs.manage] 202 — re-queues extraction. Never changes the job |
+| POST | `/jobs/documents/:id/apply` | [jobs.manage] `{ fields?: string[] }` — copies the latest extraction onto the linked job (all content fields, or only the named ones). 409 while the job is `published` |
+| GET | `/applications?page&limit&status&jobId&q` | paged list with candidate + job + latest resume id |
+| GET | `/applications/:id` | detail with history, notes, interviews, resumes, decisions, AI fields |
+| POST | `/applications/:id/status` | `{ status, note? }` — validated by the pipeline rules (409 with an explanation when not allowed) |
+| POST | `/applications/:id/notes` | `{ body }` |
+| GET | `/candidates?page&limit&q&jobId&status` | paged |
+| GET / PUT | `/candidates/:id` | detail (applications, resumes) / update profile (`fullName, phone, location, headline, skills[], experience, linkedin`) |
+| GET | `/resumes/:id/meta` | metadata (no storage key) |
+| GET | `/resumes/:id/preview` | file inline (`Content-Disposition: inline`, sandboxed CSP, no-store) |
+| GET | `/resumes/:id/download` | file as attachment |
+| GET | `/interviews?from&to&status` | list (ISO range) |
+| POST | `/interviews` | `{ applicationId, scheduledAt, durationMin, mode (video\|phone\|in_person), location?, interviewer?, notes? }` — moves application to `interviewing` |
+| PATCH | `/interviews/:id` | partial update incl. `status` (scheduled\|completed\|cancelled\|no_show) |
+| GET / POST | `/interviews/:id/feedback` | feedback list / add `{ rating?, recommendation?, body }` |
+| GET | `/enquiries/:kind?status` | kind = contact \| employer |
+| POST | `/enquiries/:kind/:id/status` | `{ status: new\|in_progress\|closed }` |
+| GET | `/subscribers` | newsletter list |
+| GET / PUT | `/content/settings` | site settings (contact, social, map, hero copy, siteUrl, announcement) |
+| GET / POST | `/content/testimonials` · `/content/case-studies` · `/content/articles` | list / create |
+| PUT / DELETE | `/content/{collection}/:id` | update / delete |
+
+### Scraping — candidate sourcing (`/api/admin/scraping`, see `docs/SOURCING.md`)
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/scraping/overview` | [sourcing.view] counters from the database (runs, active, failed, profiles, evaluated, shortlisted, new, identity reviews, last success) + source statuses |
+| GET | `/scraping/sources?fresh` | [sourcing.view] every connector with a live `status` (`connected` · `not_connected` · `authorization_required` · `unavailable` · `not_supported`), `detail`, `requires[]`, `usageRestrictions`, `setupHelp`, `enabled`, `lastSyncAt` |
+| PATCH | `/scraping/sources/:id` | [sourcing.configure] `{ enabled }` |
+| POST | `/scraping/criteria` | [sourcing.manage] `{ jobId }` → `{ criteria, source: model\|heuristic, model, notes[] }` — criteria from the job record, optionally enriched by the chat model and validated against the JD |
+| POST | `/scraping/search` | [sourcing.manage] `{ jobId, sources[], criteria, maxResults }` → 202 run (`queued`); runs in the background queue |
+| GET | `/scraping/runs?page&limit&status&jobId` | [sourcing.view] history `{ items, total }` |
+| GET | `/scraping/runs/:id` | run with per-source `progress`, counters, criteria |
+| GET | `/scraping/runs/:id/results?page&status&source&minScore&q&duplicates` | matches ranked by score (duplicates hidden unless `duplicates=true`) |
+| POST | `/scraping/runs/:id/cancel` · `/complete` | [sourcing.manage] request cancellation (checked between steps) · mark reviewed |
+| GET | `/scraping/matches/:id` | profile, evaluation (same shape as screening), semantic signal, source provenance, review history, earlier runs |
+| POST | `/scraping/matches/:id/shortlist` | [sourcing.manage] `{ note? }` → SHORTLISTED (records reviewer + time) |
+| POST | `/scraping/matches/:id/review` | [sourcing.manage] `{ action: reviewed\|shortlisted\|contact_approved\|contacted\|interested\|not_interested\|archived\|note\|assign\|identity_confirmed, note?, recruiterId? }` — transitions enforced (409 otherwise); `applied` is never settable here |
+| GET | `/scraping/shortlist?page&jobId&status&q` | shortlisted / contact-approved / contacted / interested / applied |
+| GET / POST / PUT / DELETE | `/scraping/schedules[/:id]` | [sourcing.configure] `{ jobId, frequency: manual\|daily\|weekly\|on_new, sources[], criteria, maxResults, enabled }` |
+
+### Recruitment automation (all require a session; role shown in brackets, see `docs/RECRUITMENT_AUTOMATION.md`)
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/overview` | live counters (`total_applications, new_today, pending_screening, pending_approval, shortlisted, upcoming_interviews, completed_interviews, open_positions, failed_jobs, failed_screenings`) + integration status [all] |
+| GET | `/pipeline?jobId&recruiterId&q&skill&minScore&maxScore&minExperience&from&to&stage` | Kanban cards (`stages`, `sideStages`, `items`); interviewers only see assigned applications [all] |
+| POST | `/pipeline/:id/move` | `{ status, note? }` validated transition [recruiter+] |
+| POST | `/pipeline/:id/assign` | `{ recruiterId?, priority?, followUpAt? }` [recruiter+] |
+| GET | `/applications/:id/screening` | latest evaluations, parsed resume structure, AI status [all, interviewer if assigned] |
+| POST | `/applications/:id/screening/rerun` | queue a new evaluation (202) [recruiter+] |
+| POST | `/applications/:id/decision` | `{ decision: approved\|hold\|rejected, reason? }` → shortlisted / on_hold / rejected, logged in `screening_decisions`, candidate email [recruiter+] |
+| GET | `/interviewers` | active members who can interview, with calendar flag [all] |
+| GET | `/interviews/availability?interviewerId&from&days&durationMin` | Google free/busy + local interviews → suggested slots (`configured:false` without Google) [recruiter+] |
+| POST | `/interviews/schedule` | `{ applicationId, interviewerId?, scheduledAt, durationMin, mode, round (initial_screening\|technical\|managerial\|hr\|final), location?, notes?, timezone? }` — 409 if not shortlisted or the interviewer is busy; queues calendar sync, invitation and reminders [recruiter+] |
+| POST | `/interviews/:id/reschedule` | `{ scheduledAt }` — conflict check, calendar update, rescheduled email, reminders re-queued [recruiter+] |
+| POST | `/interviews/:id/close` | `{ status: completed\|cancelled\|no_show }` — completed moves the application to `interviewed`; cancelled removes the event and emails the candidate [interviewer+ (cancel: recruiter+)] |
+| GET / POST | `/team` | list members with workload / create `{ email, name, role, timezone }` → one-time password returned once [admin+] |
+| PATCH | `/team/:id` | `{ name?, role?, is_active?, timezone? }` (super_admin protected) [admin+] |
+| POST | `/team/:id/reset-password` | new one-time password, sessions ended [admin+] |
+| GET | `/integrations` | configured/connected state of Google, AI model, email, storage (no secrets) [all] + `settings` catalogue: `{ mode: db\|env, dedicatedKey, integrations: [{ id, name, description, docs, status, detail, checks[], checkedAt, lastChangedAt, lastChangedBy, fields: [{ key, label, kind, source: dashboard\|environment\|default, set, value (null for secrets) }] }] }` — see `docs/INTEGRATIONS.md` |
+| GET | `/integrations/catalog` | the `settings` object alone [all] |
+| PUT | `/integrations/:id` | [integrations.manage] `{ values: { KEY: string \| null } }` → validate (field kind + full config schema) → store encrypted → apply live → run the check → `{ changed[], result, catalog }`; empty secret keeps the stored one, `null` clears the dashboard value; 400 on validation, 409 when locked to the environment |
+| POST | `/integrations/:id/reset` | [integrations.manage] remove every dashboard value of the integration → `{ changed[], result, catalog }` |
+| POST | `/integrations/:id/test` | [integrations.manage] live connection check → `{ status, detail, checks[] }` |
+| POST | `/integrations/sync` | [integrations.manage] check all → `{ results: { id: result }, catalog }` |
+| POST | `/integrations/email/test-send` | [integrations.manage] real message to the signed-in admin through the provider → `{ ok, to, id }`; 409 when no provider, 502 with the provider's answer on failure |
+| GET | `/integrations/google/connect` | `{ url }` to start OAuth for the current user [interviewer+] |
+| GET | `/integrations/google/callback` | OAuth redirect target → `/admin/integrations?google=connected\|error` |
+| POST / PUT | `/integrations/google/disconnect` · `/integrations/google/prefs` | remove connection / `{ timezone?, working_hours? }` |
+| GET / PUT | `/automation` | `{ settings, queue, workerEnabled }` / save settings (`autoScreening, autoMoveToReview, notifyRecruiterOnReview, emailCandidateOnReceipt, emailCandidateOnDecision, reminderHours[], weights{}` must sum to 1) [admin+] |
+| GET | `/automation/jobs?page&limit&status&type` | background job monitor [all] |
+| POST | `/automation/jobs/:id/retry` | re-queue a failed/dead job [admin+] |
+| GET | `/communications/deliveries?page&limit&status&relatedId` | email delivery log [recruiter+] |
+| GET / PUT | `/communications/templates` · `/communications/templates/:key` | templates / `{ subject, body_text, enabled }` [recruiter+ / admin+] |
+| GET | `/reports?days=30` | applications per job, time to decision, conversion, time to hire, pipeline, workload, interviews, screening status [viewer+] |
+
+Retries and timeouts: the browser client does not retry automatically; public forms show the server message and let the visitor resubmit. Duplicate applications are rejected by the database constraint, so a double-click cannot create two records.

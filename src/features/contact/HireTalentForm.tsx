@@ -4,10 +4,11 @@ import { Input, Textarea } from '../../components/forms/Field'
 import { FormStatus } from '../../components/forms/FormStatus'
 import { Button } from '../../components/ui/Button'
 import { hireTalentPage } from '../../content/pages'
-import { site } from '../../content/site'
 import { useFormSubmit } from '../../hooks/useFormSubmit'
 import { validateEmail, validatePhone, validateRequired } from '../../lib/validation'
-import { mailtoFallback } from '../../services/forms'
+import { mailtoFallback, submitEmployerEnquiry } from '../../services/forms'
+import { useSiteFacts } from '../../services/siteSettings'
+import { track } from '../../services/analytics'
 
 /** Employer brief form (original Dyau fields). Posts to VITE_FORMS_ENDPOINT; honest fallback when unset. */
 export function HireTalentForm() {
@@ -15,7 +16,8 @@ export function HireTalentForm() {
   const f = hireTalentPage.form
   const [values, setValues] = useState({ name: '', company: '', email: '', phone: '', location: '', roles: '', details: '' })
   const [errors, setErrors] = useState<Record<string, string | null>>({})
-  const { status, result, submit } = useFormSubmit('hire-talent')
+  const { status, result, run } = useFormSubmit()
+  const { contact } = useSiteFacts()
 
   const set = (k: keyof typeof values) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setValues((v) => ({ ...v, [k]: e.target.value }))
 
@@ -34,11 +36,12 @@ export function HireTalentForm() {
       window.setTimeout(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(), 0)
       return
     }
-    await submit(new FormData(e.currentTarget))
+    const r = await run(() => submitEmployerEnquiry(new FormData(e.currentTarget)))
+    if (r.ok) track('employer_enquiry_submit')
   }
 
-  const fallback = site.contact.email
-    ? mailtoFallback(site.contact.email, 'Hiring brief — Dyau website', [
+  const fallback = contact.email
+    ? mailtoFallback(contact.email, 'Hiring brief — Dyau website', [
         ['Name', values.name],
         ['Company', values.company],
         ['Work email', values.email],
@@ -54,6 +57,7 @@ export function HireTalentForm() {
       <h2 className="display-sm">{f.heading}</h2>
       <p className="body-sm mt-2 text-white/70">{f.subheading}</p>
 
+      <input type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" className="hidden" />
       <div className="mt-7 grid gap-4 sm:grid-cols-2">
         <Input id={`${id}-name`} name="name" tone="dark" label={f.fields.name.label} placeholder={f.fields.name.placeholder} autoComplete="name" required value={values.name} onChange={set('name')} error={errors.name} />
         <Input id={`${id}-company`} name="company" tone="dark" label={f.fields.company.label} placeholder={f.fields.company.placeholder} autoComplete="organization" required value={values.company} onChange={set('company')} error={errors.company} />

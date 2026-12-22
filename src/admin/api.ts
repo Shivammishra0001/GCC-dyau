@@ -1,0 +1,244 @@
+import { adminApi, ApiError } from '../lib/api'
+
+export type AdminUser = { id: string; email: string; name: string; role: Role; last_login_at: string | null }
+export type JobStatus = 'draft' | 'published' | 'paused' | 'closed' | 'archived'
+export type Role = 'super_admin' | 'admin' | 'recruiter' | 'interviewer' | 'viewer'
+export const roleLabels: Record<Role, string> = { super_admin: 'Super admin', admin: 'Admin', recruiter: 'Recruiter', interviewer: 'Interviewer', viewer: 'Viewer' }
+export type Weights = { mandatorySkills: number; experience: number; preferredSkills: number; projects: number; certifications: number }
+export type WorkMode = 'on_site' | 'remote' | 'hybrid'
+export type SalaryPeriod = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'yearly'
+export type ExtractionStatus = 'queued' | 'extracting_text' | 'analyzing' | 'structuring' | 'completed' | 'failed'
+export type AdminJob = {
+  id: string; slug: string; title: string; location: string; country: string; category: string | null; employment_type: string; salary_range: string | null; summary: string | null; description: string; status: JobStatus; published_at: string | null; closes_at: string | null; created_at: string; updated_at: string; application_count?: number
+  department: string | null; responsibilities: string | null; required_skills: string[]; preferred_skills: string[]; min_experience_years: string | number | null; vacancies: number; assigned_recruiter_id: string | null; scoring_weights: Weights | null; ai_screening_enabled: boolean
+  source_document_id: string | null; source_document_public: boolean; reviewed_by: string | null; reviewed_at: string | null
+  company_name: string | null; company_description: string | null; company_website: string | null; company_location: string | null; work_mode: WorkMode | null
+  salary_min: string | number | null; salary_max: string | number | null; salary_currency: string | null; salary_period: SalaryPeriod | null; salary_notes: string | null; max_experience_years: string | number | null
+  education: string[]; certifications: string[]; languages: string[]; benefits: string[]; technologies: string[]; highlights: string[]; urgent: boolean
+  // list-only extras (joined from the source document)
+  extraction_status?: ExtractionStatus | null; extraction_provider?: string | null; extraction_model?: string | null; source_filename?: string | null; needs_review?: string[] | null
+}
+export type JobForm = {
+  title: string; location: string; country: string; category?: string | null; employmentType: string; salaryRange?: string | null; summary?: string | null; description: string; closesAt?: string | null; department?: string | null; responsibilities?: string | null; requiredSkills: string[]; preferredSkills: string[]; minExperienceYears?: number | null; vacancies: number; assignedRecruiterId?: string | null; scoringWeights?: Weights | null; aiScreeningEnabled: boolean
+  companyName?: string | null; companyDescription?: string | null; companyWebsite?: string | null; companyLocation?: string | null; workMode?: WorkMode | null
+  salaryMin?: number | null; salaryMax?: number | null; salaryCurrency?: string | null; salaryPeriod?: SalaryPeriod | null; salaryNotes?: string | null; maxExperienceYears?: number | null
+  education: string[]; certifications: string[]; languages: string[]; benefits: string[]; technologies: string[]; highlights: string[]; urgent: boolean; sourceDocumentPublic: boolean
+}
+/** Validated output of the JD extractor (server/services/jdExtraction.ts). Nulls mean "not stated in the document". */
+export type JdExtraction = {
+  company: { name: string | null; description: string | null; website: string | null; location: string | null; logo_reference: string | null }
+  job: {
+    title: string | null; department: string | null; category: string | null; employment_type: string | null; work_mode: WorkMode | null; location: string | null; country: string | null; vacancies: number | null; application_deadline: string | null; urgently_hiring: boolean | null
+    salary: { minimum: number | null; maximum: number | null; currency: string | null; period: SalaryPeriod | null; fixed: boolean | null; incentives: string | null; earning_potential: string | null }
+    experience: { minimum_years: number | null; maximum_years: number | null }
+    summary: string | null; description: string | null; responsibilities: string[]; required_skills: string[]; preferred_skills: string[]; technologies: string[]; education: string[]; certifications: string[]; languages: string[]; benefits: string[]; highlights: string[]
+  }
+  uncertain_fields: string[]
+  suggestions: { field: string; value: string; reason: string }[]
+}
+export type JobDocument = {
+  id: string; job_id: string | null; original_filename: string; mime_type: string; size_bytes: number; sha256: string; text_extractor: string | null; text_length: number | null
+  extraction_status: ExtractionStatus; extraction_provider: string | null; extraction_model: string | null; extraction_version: string | null; extraction_result: JdExtraction | null; needs_review: string[]; ai_error: string | null; error: string | null
+  input_tokens: number | null; output_tokens: number | null; uploaded_by: string | null; completed_at: string | null; created_at: string; updated_at: string
+  job?: { id: string; slug: string; title: string; status: JobStatus } | null
+}
+export type AdminJobDetail = AdminJob & { documents: JobDocument[] }
+// ---- Scraping (candidate sourcing) ----
+export type SourceStatus = 'connected' | 'not_connected' | 'authorization_required' | 'unavailable' | 'not_supported'
+export type SourcingSource = { id: string; name: string; kind: 'internal' | 'external'; capabilities: { search: boolean; newProfilesSince: boolean; locationFilter: boolean; experienceFilter: boolean }; usageRestrictions: string; setupHelp: string; enabled: boolean; settings: Record<string, unknown>; lastSyncAt: string | null; status: SourceStatus; detail: string; requires: string[]; checkedAt: string; operational: boolean }
+export type SearchCriteria = { titles: string[]; mandatory: string[]; preferred: string[]; synonyms: string[]; certifications: string[]; locations: { country: string | null; state: string | null; city: string | null }; experience: { min: number | null; max: number | null } }
+export type RunStatus = 'queued' | 'searching' | 'normalizing' | 'matching' | 'ready_for_review' | 'completed' | 'partially_completed' | 'failed' | 'cancelled'
+export type SourceProgress = { status: 'pending' | 'running' | 'done' | 'partial' | 'skipped' | 'failed'; found: number; error: string | null; detail?: string | null; started_at?: string; finished_at?: string }
+export type SourcingRun = { id: string; job_id: string; job_title: string; job_slug?: string; status: RunStatus; sources: string[]; criteria?: SearchCriteria; max_results: number; progress?: Record<string, SourceProgress>; discovered: number; evaluated: number; new_matches: number; shortlisted: number; error: string | null; requested_by_email: string | null; schedule_id: string | null; started_at: string | null; finished_at: string | null; cancel_requested_at?: string | null; created_at: string }
+export type MatchStatus = 'discovered' | 'reviewed' | 'shortlisted' | 'contact_approved' | 'contacted' | 'interested' | 'applied' | 'not_interested' | 'archived'
+export const matchStatusLabels: Record<MatchStatus, string> = { discovered: 'Discovered', reviewed: 'Reviewed', shortlisted: 'Shortlisted', contact_approved: 'Contact approved', contacted: 'Contacted', interested: 'Interested', applied: 'Applied', not_interested: 'Not interested', archived: 'Archived' }
+export type SourcingMatch = { id: string; run_id: string; job_id: string; job_title: string; status: MatchStatus; is_new: boolean; duplicate_of: string | null; needs_identity_review: boolean; identity_note: string | null; semantic: SemanticSignal | null; provider: string | null; model: string | null; evaluation_version: string | null; overall_score: string | null; evaluation_error: string | null; assigned_recruiter_id: string | null; assigned_recruiter_email: string | null; reviewed_by_email: string | null; reviewed_at: string | null; shortlisted_at: string | null; note: string | null; created_at: string; profile_id: string; source_id: string; external_id: string; candidate_id: string | null; resume_id: string | null; profile_url: string | null; name: string; headline: string | null; location: string | null; experience_years: string | number | null; skills: string[]; education: string[]; certifications: string[]; professional_summary: string | null; source_updated_at: string | null; retrieved_at: string; retention_until: string | null; usage_restrictions: string | null; has_applied: boolean }
+export type SourcingMatchDetail = SourcingMatch & { evaluation: EvaluationResult | null; reviews: { id: string; action: string; from_status: string | null; to_status: string | null; note: string | null; created_at: string; reviewer_email: string | null }[]; previous_matches: { id: string; run_id: string; status: MatchStatus; overall_score: string | null; created_at: string }[] }
+export type SourcingOverview = { runs: number; active: number; failed: number; partial: number; profiles: number; evaluated: number; shortlisted: number; newMatches: number; identityReview: number; lastSuccessAt: string | null; schedules: number; sources: { id: string; name: string; status: SourceStatus; operational: boolean }[] }
+export type SourcingSchedule = { id: string; job_id: string; job_title: string; job_status: string; frequency: 'manual' | 'daily' | 'weekly' | 'on_new'; sources: string[]; criteria: SearchCriteria; max_results: number; enabled: boolean; last_run_at: string | null; next_run_at: string | null; created_by_email: string | null; runs: number; created_at: string }
+export type ReviewAction = 'reviewed' | 'shortlisted' | 'contact_approved' | 'contacted' | 'interested' | 'not_interested' | 'archived' | 'note' | 'assign' | 'identity_confirmed'
+export type AppStatus = 'new' | 'screening' | 'reviewing' | 'shortlisted' | 'interviewing' | 'interviewed' | 'offered' | 'hired' | 'rejected' | 'withdrawn' | 'on_hold'
+export const appStatuses: AppStatus[] = ['new', 'screening', 'reviewing', 'shortlisted', 'interviewing', 'interviewed', 'offered', 'hired', 'rejected', 'withdrawn', 'on_hold']
+export const stageLabels: Record<AppStatus, string> = { new: 'New Applications', screening: 'Resume Screening', reviewing: 'Admin Review', shortlisted: 'Shortlisted', interviewing: 'Interview Scheduled', interviewed: 'Interview Completed', offered: 'Offered', hired: 'Selected / Hired', rejected: 'Rejected', withdrawn: 'Withdrawn', on_hold: 'On Hold' }
+export type AiStatus = 'pending' | 'queued' | 'processing' | 'completed' | 'failed' | 'skipped'
+export type ApplicationRow = { id: string; status: AppStatus; cover_message: string | null; source: string; submitted_at: string; status_changed_at: string; job_id: string; job_title: string; job_location: string; job_slug: string; candidate_id: string; full_name: string; email: string; phone: string | null; candidate_location: string | null; headline: string | null; linkedin: string | null; resume_id: string | null; priority?: 'low' | 'normal' | 'high'; follow_up_at?: string | null; ai_status?: AiStatus; ai_score?: string | null; ai_evaluation_id?: string | null; assigned_recruiter_id?: string | null; recruiter_name?: string | null; screening_decision?: 'approved' | 'hold' | 'rejected' | null; screened_at?: string | null }
+export type Decision = { id: string; decision: 'approved' | 'hold' | 'rejected'; reason: string | null; previous_status: AppStatus; new_status: AppStatus; reviewer_email: string | null; created_at: string }
+export type ApplicationDetail = ApplicationRow & { history: { id: number; from_status: AppStatus | null; to_status: AppStatus; note: string | null; changed_by_email: string | null; created_at: string }[]; notes: { id: string; body: string; author_email: string | null; created_at: string }[]; interviews: Interview[]; resumes: { id: string; original_filename: string; mime_type: string; size_bytes: number; uploaded_at: string }[]; decisions: Decision[] }
+export type EvidenceItem = { requirement: string; status: 'matched' | 'partial' | 'missing' | 'unverified'; evidence: string | null; note: string | null }
+export type SemanticSignal = { model: string; cosine: number; score: number; version: string }
+export type EvaluationResult = { overallScore: number; breakdown: Record<string, number>; matched: EvidenceItem[]; missing: EvidenceItem[]; experienceRelevance: { estimatedYears: number | null; required: number | null; summary: string }; confidence: 'low' | 'medium' | 'high'; humanVerification: string[]; interviewQuestions: string[]; summary: string; semantic?: SemanticSignal | null }
+export type SimilarCandidate = { candidate_id: string; full_name: string; email: string; headline: string | null; resume_id: string; cosine: number; score: number; applied: boolean }
+export type SemanticResult = { model: string; indexed: number; items: SimilarCandidate[] }
+export type Evaluation = { id: string; provider: 'anthropic' | 'ollama' | 'openai_compatible' | 'deterministic'; model: string | null; evaluation_version: string; weights: Weights; overall_score: string; result: EvaluationResult; input_tokens: number | null; output_tokens: number | null; requested_by_email?: string | null; created_at: string }
+export type Structured = { fullName: string | null; emails: string[]; phones: string[]; links: string[]; skills: string[]; tools: string[]; certifications: string[]; education: { summary: string }[]; experience: { summary: string }[]; projects: { summary: string }[]; achievements: string[]; totalExperienceYears: number | null }
+export type Screening = { ai_status: AiStatus; ai_score: string | null; ai_evaluation_id: string | null; screening_decision: string | null; screened_at: string | null; evaluations: Evaluation[]; extraction: { status: string; extractor: string; structured: Structured | null; textLength: number } | null; aiConfigured: boolean; aiProvider: string }
+export type PipelineCard = { id: string; status: AppStatus; priority: 'low' | 'normal' | 'high'; follow_up_at: string | null; ai_status: AiStatus; ai_score: string | null; submitted_at: string; status_changed_at: string; assigned_recruiter_id: string | null; recruiter_name: string | null; candidate_id: string; full_name: string; email: string; headline: string | null; job_id: string; job_title: string; job_location: string; skills: string[] | null; experience_years: string | null; resume_id: string | null; next_interview_at: string | null }
+export type Interviewer = { id: string; name: string; email: string; role: Role; timezone: string; calendar_connected: boolean }
+export type TeamMember = { id: string; email: string; name: string; role: Role; is_active: boolean; timezone: string; last_login_at: string | null; created_at: string; open_assignments: number; upcoming_interviews: number; calendar_status: string | null }
+export type AutomationSettings = { autoScreening: boolean; autoMoveToReview: boolean; notifyRecruiterOnReview: boolean; emailCandidateOnReceipt: boolean; emailCandidateOnDecision: boolean; reminderHours: number[]; weights: Weights }
+export type QueueJob = { id: number; type: string; status: string; attempts: number; max_attempts: number; run_at: string; locked_at: string | null; last_error: string | null; idempotency_key: string | null; payload: Record<string, unknown>; result: unknown; created_at: string; updated_at: string }
+export type Delivery = { id: string; channel: string; template_key: string; recipient: string; subject: string; status: string; provider: string | null; provider_message_id: string | null; error: string | null; related_type: string | null; related_id: string | null; sent_at: string | null; created_at: string }
+export type Template = { key: string; subject: string; body_text: string; enabled: boolean; description: string | null; variables: string[]; updated_at: string }
+export type IntegrationStatus = 'connected' | 'not_configured' | 'error' | 'authorization_required' | 'not_supported'
+export type IntegrationField = { key: string; label: string; kind: 'text' | 'secret' | 'url' | 'number' | 'select' | 'email'; hint?: string; placeholder?: string; options?: { value: string; label: string }[]; restart?: boolean; source: 'dashboard' | 'environment' | 'default'; set: boolean; value: string | null }
+export type CheckItem = { name: string; ok: boolean; detail: string }
+export type CheckResult = { status: IntegrationStatus; detail: string; checks: CheckItem[] }
+export type IntegrationView = { id: string; name: string; description: string; docs: string; fields: IntegrationField[]; status: IntegrationStatus; detail: string | null; checks: CheckItem[]; checkedAt: string | null; lastChangedAt: string | null; lastChangedBy: string | null }
+export type IntegrationCatalog = { mode: 'db' | 'env'; dedicatedKey: boolean; integrations: IntegrationView[] }
+export type Integrations = { settings: IntegrationCatalog; google: { configured: boolean; redirectUri: string; connection: { account_email: string | null; timezone: string; working_hours: { days: number[]; start: string; end: string }; status: string; last_error: string | null } | null }; ai: { configured: boolean; provider: 'anthropic' | 'ollama' | 'openai_compatible' | 'none'; label: string; model: string | null; baseUrl: string | null; mode: string; setting: string; embedModel: string | null; embeddings: boolean; lightModel: string | null; lightModelEnabled: boolean }; email: { provider: string; from: string | null }; storage: { provider: string } }
+export type Overview = { stats: Record<string, number>; automation: { autoScreening: boolean }; ai: { configured: boolean; model: string; provider: string }; google: { configured: boolean }; email: { provider: string }; role: Role }
+export type Report = { days: number; perJob: { id: string; title: string; status: string; applications: number; shortlisted: number; hired: number; avg_score: string | null }[]; timeToReview: { avg_hours: string | null; median_hours: string | null; decided: number }; conversion: { applications: number; shortlisted: number; interviewed: number; hired: number }; timeToHire: { avg_days: string | null; hires: number }; pipeline: { status: AppStatus; count: number }[]; workload: { id: string; name: string; role: Role; open_applications: number; awaiting_review: number; upcoming_interviews: number }[]; interviews: { scheduled: number; completed: number; cancelled: number; no_show: number }; aiStatus: { ai_status: AiStatus; count: number }[] }
+export type Availability = { configured: boolean; timezone?: string; workingHours?: { days: number[]; start: string; end: string }; busy: { start: string; end: string }[]; slots: { start: string; end: string }[] }
+export type Candidate = { id: string; email: string; full_name: string; phone: string | null; location: string | null; headline: string | null; skills: string[]; experience: string | null; linkedin: string | null; source: string | null; created_at: string; updated_at: string; application_count?: number; last_applied_at?: string | null; latest_resume_id?: string | null }
+export type CandidateDetail = Candidate & { applications: ApplicationRow[]; resumes: { id: string; original_filename: string; mime_type: string; size_bytes: number; uploaded_at: string; application_id: string | null }[] }
+export type Interview = { id: string; application_id: string; scheduled_at: string; duration_min: number; mode: string; location: string | null; interviewer: string | null; interviewer_id?: string | null; interviewer_display?: string | null; round?: string; round_number?: number; timezone?: string; meet_url?: string | null; calendar_status?: 'none' | 'pending' | 'synced' | 'failed' | 'cancelled'; calendar_error?: string | null; status: 'scheduled' | 'completed' | 'cancelled' | 'no_show'; notes: string | null; full_name?: string; email?: string; job_title?: string; candidate_id?: string }
+export const roundLabels: Record<string, string> = { initial_screening: 'Initial screening', technical: 'Technical', managerial: 'Managerial', hr: 'HR', final: 'Final' }
+export type Enquiry = { id: string; audience?: string; full_name?: string; name?: string; company?: string; email: string; message?: string; roles?: string; details?: string | null; phone?: string | null; location?: string | null; context?: string | null; resume_id?: string | null; status: 'new' | 'in_progress' | 'closed'; created_at: string }
+export type Paged<T> = { items: T[]; total: number }
+export type Dashboard = { stats: Record<string, number>; recentApplications: { id: string; status: AppStatus; submitted_at: string; ai_status: AiStatus; ai_score: string | null; full_name: string; email: string; job_title: string }[]; pipeline: { status: AppStatus; count: number }[]; upcomingInterviews: { id: string; scheduled_at: string; mode: string; full_name: string; job_title: string }[] }
+export type Analytics = { days: number; totals: Record<string, number>; daily: { day: string; page_views: number; visitors: number }[]; pages: { path: string; views: number }[]; sources: { source: string; visits: number }[]; devices: { device: string; visits: number }[]; countries: { country: string; visitors: number }[]; jobs: { job_id: string; title: string | null; views: number; applications: number }[]; funnel: { viewed: number; started: number; submitted: number } }
+export type Activity = { id: string; actor_type: string; actor_id: string | null; actor_email: string | null; action: string; entity_type: string | null; entity_id: string | null; details: Record<string, unknown> | null; created_at: string }
+export type Settings = { contactEmail: string; phoneDisplay: string; addressLines: string[]; mapLat?: number | null; mapLon?: number | null; mapLabel: string; linkedin: string; instagram: string; siteUrl: string; heroEyebrow?: string; heroHeadline?: string; heroBody?: string; announcement: string }
+export type Testimonial = { id: string; quote: string; author: string; role: string | null; company: string | null; status: 'draft' | 'published' | 'archived'; sort_order: number; created_at: string }
+export type CaseStudy = { id: string; slug: string; title: string; summary: string; body: string; sector: string | null; status: 'draft' | 'published' | 'archived'; published_at: string | null; created_at: string }
+export type Article = { id: string; slug: string; title: string; summary: string; body: string; author: string | null; status: 'draft' | 'published' | 'archived'; published_at: string | null; created_at: string }
+
+const qs = (o: Record<string, string | number | undefined>) => {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== '') p.set(k, String(v))
+  const s = p.toString()
+  return s ? `?${s}` : ''
+}
+
+export const admin = {
+  login: (email: string, password: string) => adminApi.post<{ user: AdminUser }>('/auth/login', { email, password }),
+  logout: () => adminApi.post<void>('/auth/logout'),
+  me: () => adminApi.get<{ user: AdminUser }>('/auth/me'),
+  changePassword: (currentPassword: string, newPassword: string) => adminApi.post<{ ok: true }>('/auth/change-password', { currentPassword, newPassword }),
+  forgotPassword: (email: string) => adminApi.post<{ ok: true }>('/auth/forgot-password', { email }),
+  resetPassword: (token: string, newPassword: string) => adminApi.post<{ ok: true }>('/auth/reset-password', { token, newPassword }),
+  dashboard: () => adminApi.get<Dashboard>('/dashboard'),
+  analytics: (days: number) => adminApi.get<Analytics>(`/analytics?days=${days}`),
+  activity: (page: number, entityType?: string) => adminApi.get<Paged<Activity>>(`/activity${qs({ page, limit: 50, entityType })}`),
+  notifications: () => adminApi.get<{ items: { id: string; type: string; title: string; body: string | null; link: string | null; read_at: string | null; created_at: string }[]; unread: number }>('/notifications'),
+  readNotifications: () => adminApi.post<void>('/notifications/read-all'),
+  jobs: (f: { page?: number; limit?: number; status?: string; q?: string; extraction?: string } = {}) => adminApi.get<Paged<AdminJob>>(`/jobs${qs({ limit: 25, ...f })}`),
+  /** Every job (for pickers); the list endpoint is paged, so this asks for the first 100 by recency. */
+  allJobs: () => adminApi.get<Paged<AdminJob>>('/jobs?limit=100').then((r) => r.items),
+  job: (id: string) => adminApi.get<AdminJobDetail>(`/jobs/${id}`),
+  createJob: (f: JobForm) => adminApi.post<AdminJob>('/jobs', f),
+  updateJob: (id: string, f: JobForm) => adminApi.put<AdminJob>(`/jobs/${id}`, f),
+  setJobStatus: (id: string, status: JobStatus) => adminApi.post<AdminJob>(`/jobs/${id}/status`, { status }),
+  duplicateJob: (id: string) => adminApi.post<AdminJob>(`/jobs/${id}/duplicate`),
+  deleteJob: (id: string) => adminApi.del(`/jobs/${id}`),
+  // JD upload → extraction (progress states come from the server, see server/services/jobDocuments.ts)
+  uploadJd: (file: File, opts: { force?: boolean; jobId?: string | null; onProgress?: (pct: number) => void; signal?: AbortSignal } = {}) =>
+    new Promise<JobDocument>((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', adminApi.url('/jobs/upload-jd'))
+      xhr.withCredentials = true
+      xhr.setRequestHeader('X-Requested-With', 'fetch')
+      xhr.setRequestHeader('Accept', 'application/json')
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) opts.onProgress?.(Math.round((e.loaded / e.total) * 100)) }
+      xhr.onload = () => {
+        let data: { error?: string; details?: unknown } | null = null
+        try { data = xhr.responseText ? JSON.parse(xhr.responseText) : null } catch { data = null }
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data as unknown as JobDocument)
+        else reject(new ApiError(xhr.status, data?.error ?? `Upload failed (${xhr.status})`, data?.details))
+      }
+      xhr.onerror = () => reject(new ApiError(0, 'We could not reach the server. Check your connection and try again.'))
+      xhr.onabort = () => reject(new ApiError(0, 'Upload cancelled.'))
+      opts.signal?.addEventListener('abort', () => xhr.abort())
+      const fd = new FormData()
+      fd.set('document', file)
+      if (opts.force) fd.set('force', 'true')
+      if (opts.jobId) fd.set('jobId', opts.jobId)
+      xhr.send(fd)
+    }),
+  jobDocument: (id: string) => adminApi.get<JobDocument>(`/jobs/documents/${id}`),
+  jobDocumentFileUrl: (id: string) => adminApi.url(`/jobs/documents/${id}/file`),
+  retryExtraction: (id: string) => adminApi.post<JobDocument>(`/jobs/documents/${id}/retry`),
+  applyExtraction: (id: string, fields?: string[]) => adminApi.post<AdminJob>(`/jobs/documents/${id}/apply`, fields ? { fields } : {}),
+  // semantic matching (bge-m3): ranked suggestions, never decisions
+  similarCandidates: (jobId: string, limit = 20) => adminApi.get<SemanticResult>(`/jobs/${jobId}/semantic-candidates?limit=${limit}`),
+  semanticCandidates: (q: string, limit = 20) => adminApi.get<SemanticResult>(`/candidates/semantic${qs({ q, limit })}`),
+  indexResumes: () => adminApi.post<{ pending: number; queued: boolean }>('/candidates/semantic/index'),
+  // scraping / sourcing
+  sourcingOverview: () => adminApi.get<SourcingOverview>('/scraping/overview'),
+  sourcingSources: (fresh = false) => adminApi.get<SourcingSource[]>(`/scraping/sources${fresh ? '?fresh=true' : ''}`),
+  setSourceEnabled: (id: string, enabled: boolean) => adminApi.patch<SourcingSource[]>(`/scraping/sources/${id}`, { enabled }),
+  sourcingCriteria: (jobId: string) => adminApi.post<{ criteria: SearchCriteria; source: 'model' | 'heuristic'; model: string | null; notes: string[] }>('/scraping/criteria', { jobId }),
+  startSourcing: (b: { jobId: string; sources: string[]; criteria: SearchCriteria; maxResults: number }) => adminApi.post<SourcingRun>('/scraping/search', b),
+  sourcingRuns: (f: { page?: number; status?: string; jobId?: string } = {}) => adminApi.get<Paged<SourcingRun>>(`/scraping/runs${qs({ limit: 25, ...f })}`),
+  sourcingRun: (id: string) => adminApi.get<SourcingRun>(`/scraping/runs/${id}`),
+  sourcingResults: (id: string, f: { page?: number; status?: string; source?: string; minScore?: number; q?: string; duplicates?: string } = {}) => adminApi.get<Paged<SourcingMatch>>(`/scraping/runs/${id}/results${qs({ limit: 25, ...f })}`),
+  cancelSourcing: (id: string) => adminApi.post<SourcingRun>(`/scraping/runs/${id}/cancel`),
+  completeSourcing: (id: string) => adminApi.post<SourcingRun>(`/scraping/runs/${id}/complete`),
+  sourcingMatch: (id: string) => adminApi.get<SourcingMatchDetail>(`/scraping/matches/${id}`),
+  shortlistMatch: (id: string, note?: string | null) => adminApi.post<SourcingMatchDetail>(`/scraping/matches/${id}/shortlist`, { note: note ?? null }),
+  reviewMatch: (id: string, b: { action: ReviewAction; note?: string | null; recruiterId?: string | null }) => adminApi.post<SourcingMatchDetail>(`/scraping/matches/${id}/review`, b),
+  sourcingShortlist: (f: { page?: number; jobId?: string; status?: string; q?: string } = {}) => adminApi.get<Paged<SourcingMatch>>(`/scraping/shortlist${qs({ limit: 25, ...f })}`),
+  sourcingSchedules: () => adminApi.get<SourcingSchedule[]>('/scraping/schedules'),
+  saveSchedule: (b: { id?: string; jobId: string; frequency: SourcingSchedule['frequency']; sources: string[]; criteria: SearchCriteria; maxResults: number; enabled: boolean }) => (b.id ? adminApi.put<SourcingSchedule>(`/scraping/schedules/${b.id}`, b) : adminApi.post<SourcingSchedule>('/scraping/schedules', b)),
+  deleteSchedule: (id: string) => adminApi.del(`/scraping/schedules/${id}`),
+  applications: (f: { page?: number; status?: string; jobId?: string; q?: string }) => adminApi.get<Paged<ApplicationRow>>(`/applications${qs({ limit: 25, ...f })}`),
+  application: (id: string) => adminApi.get<ApplicationDetail>(`/applications/${id}`),
+  setApplicationStatus: (id: string, status: AppStatus, note?: string) => adminApi.post<{ status: AppStatus }>(`/applications/${id}/status`, { status, note }),
+  addNote: (id: string, body: string) => adminApi.post(`/applications/${id}/notes`, { body }),
+  candidates: (f: { page?: number; q?: string; jobId?: string; status?: string }) => adminApi.get<Paged<Candidate>>(`/candidates${qs({ limit: 25, ...f })}`),
+  candidate: (id: string) => adminApi.get<CandidateDetail>(`/candidates/${id}`),
+  updateCandidate: (id: string, body: Partial<Candidate> & { fullName: string }) => adminApi.put<Candidate>(`/candidates/${id}`, body),
+  resumePreviewUrl: (id: string) => adminApi.url(`/resumes/${id}/preview`),
+  resumeDownloadUrl: (id: string) => adminApi.url(`/resumes/${id}/download`),
+  interviews: (f: { from?: string; to?: string; status?: string }) => adminApi.get<Interview[]>(`/interviews${qs(f)}`),
+  createInterview: (body: { applicationId: string; scheduledAt: string; durationMin: number; mode: string; location?: string | null; interviewer?: string | null; notes?: string | null }) => adminApi.post<Interview>('/interviews', body),
+  updateInterview: (id: string, patch: Partial<Interview>) => adminApi.patch<Interview>(`/interviews/${id}`, patch),
+  feedback: (id: string) => adminApi.get<{ id: string; rating: number | null; recommendation: string | null; body: string; author_email: string | null; created_at: string }[]>(`/interviews/${id}/feedback`),
+  addFeedback: (id: string, body: { rating?: number | null; recommendation?: string | null; body: string }) => adminApi.post(`/interviews/${id}/feedback`, body),
+  enquiries: (kind: 'contact' | 'employer', status?: string) => adminApi.get<Enquiry[]>(`/enquiries/${kind}${qs({ status })}`),
+  setEnquiryStatus: (kind: 'contact' | 'employer', id: string, status: Enquiry['status']) => adminApi.post<Enquiry>(`/enquiries/${kind}/${id}/status`, { status }),
+  subscribers: () => adminApi.get<{ id: string; email: string; created_at: string; unsubscribed_at: string | null }[]>('/subscribers'),
+  settings: () => adminApi.get<Settings>('/content/settings'),
+  saveSettings: (s: Settings) => adminApi.put<Settings>('/content/settings', s),
+  list: <T>(c: 'testimonials' | 'case-studies' | 'articles') => adminApi.get<T[]>(`/content/${c}`),
+  save: <T>(c: 'testimonials' | 'case-studies' | 'articles', body: unknown, id?: string) => (id ? adminApi.put<T>(`/content/${c}/${id}`, body) : adminApi.post<T>(`/content/${c}`, body)),
+  remove: (c: 'testimonials' | 'case-studies' | 'articles', id: string) => adminApi.del(`/content/${c}/${id}`),
+  // ---- recruitment automation ----
+  overview: () => adminApi.get<Overview>('/overview'),
+  pipeline: (f: Record<string, string | number | undefined>) => adminApi.get<{ stages: AppStatus[]; sideStages: AppStatus[]; items: PipelineCard[] }>(`/pipeline${qs(f)}`),
+  moveStage: (id: string, status: AppStatus, note?: string) => adminApi.post<{ status: AppStatus }>(`/pipeline/${id}/move`, { status, note }),
+  assign: (id: string, body: { recruiterId?: string | null; priority?: 'low' | 'normal' | 'high'; followUpAt?: string | null }) => adminApi.post(`/pipeline/${id}/assign`, body),
+  screening: (id: string) => adminApi.get<Screening>(`/applications/${id}/screening`),
+  rescreen: (id: string) => adminApi.post(`/applications/${id}/screening/rerun`),
+  decide: (id: string, decision: 'approved' | 'hold' | 'rejected', reason?: string) => adminApi.post<{ status: AppStatus; decision: string }>(`/applications/${id}/decision`, { decision, reason }),
+  interviewers: () => adminApi.get<Interviewer[]>('/interviewers'),
+  availability: (f: { interviewerId: string; from?: string; days?: number; durationMin?: number }) => adminApi.get<Availability>(`/interviews/availability${qs(f)}`),
+  scheduleInterview: (body: { applicationId: string; interviewerId: string | null; scheduledAt: string; durationMin: number; mode: string; round: string; location?: string | null; notes?: string | null; timezone?: string }) => adminApi.post<Interview>('/interviews/schedule', body),
+  rescheduleInterview: (id: string, scheduledAt: string) => adminApi.post<Interview>(`/interviews/${id}/reschedule`, { scheduledAt }),
+  closeInterview: (id: string, status: 'cancelled' | 'no_show' | 'completed') => adminApi.post<Interview>(`/interviews/${id}/close`, { status }),
+  team: () => adminApi.get<TeamMember[]>('/team'),
+  createMember: (body: { email: string; name: string; role: Role; timezone?: string }) => adminApi.post<{ id: string; tempPassword: string }>('/team', body),
+  updateMember: (id: string, patch: { name?: string; role?: Role; is_active?: boolean; timezone?: string }) => adminApi.patch<TeamMember>(`/team/${id}`, patch),
+  resetMemberPassword: (id: string) => adminApi.post<{ tempPassword: string }>(`/team/${id}/reset-password`),
+  integrations: () => adminApi.get<Integrations>('/integrations'),
+  googleConnectUrl: () => adminApi.get<{ url: string }>('/integrations/google/connect'),
+  googleDisconnect: () => adminApi.post<void>('/integrations/google/disconnect'),
+  googlePrefs: (body: { timezone?: string; working_hours?: { days: number[]; start: string; end: string } }) => adminApi.put('/integrations/google/prefs', body),
+  saveIntegration: (id: string, values: Record<string, string | null>) => adminApi.put<{ changed: string[]; result: CheckResult; catalog: IntegrationCatalog }>(`/integrations/${id}`, { values }),
+  resetIntegration: (id: string) => adminApi.post<{ changed: string[]; result: CheckResult; catalog: IntegrationCatalog }>(`/integrations/${id}/reset`),
+  testIntegration: (id: string) => adminApi.post<CheckResult>(`/integrations/${id}/test`),
+  syncIntegrations: () => adminApi.post<{ results: Record<string, CheckResult>; catalog: IntegrationCatalog }>('/integrations/sync'),
+  testEmail: () => adminApi.post<{ ok: true; to: string; id: string | null }>('/integrations/email/test-send'),
+  automation: () => adminApi.get<{ settings: AutomationSettings; queue: Record<string, number>; workerEnabled: boolean }>('/automation'),
+  saveAutomation: (s: AutomationSettings) => adminApi.put<AutomationSettings>('/automation', s),
+  queueJobs: (f: { page?: number; status?: string; type?: string }) => adminApi.get<Paged<QueueJob>>(`/automation/jobs${qs({ limit: 50, ...f })}`),
+  retryJob: (id: number) => adminApi.post<void>(`/automation/jobs/${id}/retry`),
+  deliveries: (f: { page?: number; status?: string; relatedId?: string }) => adminApi.get<Paged<Delivery>>(`/communications/deliveries${qs({ limit: 50, ...f })}`),
+  templates: () => adminApi.get<Template[]>('/communications/templates'),
+  saveTemplate: (key: string, t: { subject: string; body_text: string; enabled: boolean }) => adminApi.put<Template>(`/communications/templates/${key}`, t),
+  report: (days: number) => adminApi.get<Report>(`/reports?days=${days}`),
+}
+export const fmtScore = (s?: string | number | null) => (s == null ? '—' : `${Math.round(Number(s))}`)
+
+export const fmtDate = (iso?: string | null, withTime = false) => (iso ? new Date(iso).toLocaleString('en-GB', withTime ? { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
+export const fmtBytes = (n: number) => (n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)

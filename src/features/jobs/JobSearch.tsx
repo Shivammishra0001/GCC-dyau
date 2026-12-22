@@ -1,49 +1,69 @@
 import { Search } from 'lucide-react'
-import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { Input, Select } from '../../components/forms/Field'
 import { Button } from '../../components/ui/Button'
 import { Stagger, StaggerItem } from '../../components/motion/Reveal'
 import { jobsPage } from '../../content/pages'
-import { loadJobs } from '../../services/jobs'
+import { ApiError } from '../../lib/api'
+import { loadJobs, type JobListPage } from '../../services/jobs'
 import { cn } from '../../lib/cn'
-import type { Job } from '../../types/content'
+import { formatSalary } from './format'
 
 const PAGE_SIZE = 12
+/** How often an open listing re-checks for newly published roles (also refetches whenever the tab regains focus). */
+const REFRESH_MS = 60_000
 
 /**
- * Job board with URL-synced filters and pagination. Data comes from services/jobs.ts
- * (feed or static list). With no roles it renders an honest empty state pointing to registration.
+ * Job board with URL-synced filters and pagination. Every listing — default, searched or filtered — is fetched from the
+ * API, which applies the one visibility rule and newest-first order; nothing is filtered or paged in the browser.
+ * The list refreshes on focus and on a slow timer, so a tab left open picks up a job published from the admin.
  */
 export function JobSearch() {
   const id = useId()
   const [params, setParams] = useSearchParams()
-  const [jobs, setJobs] = useState<Job[] | null>(null)
-  const [draft, setDraft] = useState({ location: params.get('location') ?? '', category: params.get('category') ?? '', q: params.get('q') ?? '' })
-
-  useEffect(() => {
-    let alive = true
-    loadJobs().then((j) => alive && setJobs(j))
-    return () => {
-      alive = false
-    }
-  }, [])
-
-  const all = useMemo(() => jobs ?? [], [jobs])
-  const locations = useMemo(() => Array.from(new Set(all.map((j) => j.country))).sort(), [all])
-  const categories = useMemo(() => Array.from(new Set(all.map((j) => j.category).filter(Boolean) as string[])).sort(), [all])
   const location = params.get('location') ?? ''
   const category = params.get('category') ?? ''
-  const q = (params.get('q') ?? '').trim().toLowerCase()
+  const q = (params.get('q') ?? '').trim()
   const page = Math.max(1, Number(params.get('page') ?? 1) || 1)
+  const [draft, setDraft] = useState({ location, category, q })
+  const [data, setData] = useState<JobListPage | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const inflight = useRef<AbortController | null>(null)
 
-  const filtered = useMemo(
-    () => all.filter((j) => (!location || j.country === location) && (!category || j.category === category) && (!q || `${j.title} ${j.location}`.toLowerCase().includes(q))),
-    [all, location, category, q],
-  )
-  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-  const current = Math.min(page, pages)
-  const visible = filtered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
+  const fetchPage = useCallback(async (quiet = false) => {
+    inflight.current?.abort()
+    const ctrl = new AbortController()
+    inflight.current = ctrl
+    if (!quiet) setLoading(true)
+    try {
+      const r = await loadJobs({ q, country: location, category, page, limit: PAGE_SIZE }, ctrl.signal)
+      if (ctrl.signal.aborted) return
+      setData(r)
+      setError(null)
+    } catch (e) {
+      if (ctrl.signal.aborted) return
+      if (!quiet || !data) setError(e instanceof ApiError ? e.message : 'We could not load roles right now.')
+    } finally {
+      if (!ctrl.signal.aborted) setLoading(false)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, location, category, page])
+
+  useEffect(() => {
+    fetchPage()
+    return () => inflight.current?.abort()
+  }, [fetchPage])
+
+  // keep an open listing current: refetch when the tab regains focus and on a slow timer while visible
+  useEffect(() => {
+    const onVisible = () => { if (document.visibilityState === 'visible') fetchPage(true) }
+    const t = setInterval(() => { if (document.visibilityState === 'visible') fetchPage(true) }, REFRESH_MS)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onVisible)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onVisible) }
+  }, [fetchPage])
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -60,8 +80,17 @@ export function JobSearch() {
     setParams(next)
     document.getElementById('job-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
+  const clear = () => { setDraft({ location: '', category: '', q: '' }); setParams(new URLSearchParams()) }
 
-  if (jobs && jobs.length === 0) {
+  const filtered = Boolean(q || location || category)
+  const total = data?.total ?? 0
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const items = data?.items ?? []
+  const countries = data?.facets.countries ?? []
+  const categories = data?.facets.categories ?? []
+
+  // no live roles at all (not just no matches): the registration call to action
+  if (data && !filtered && total === 0) {
     return (
       <div className="rounded-2xl border border-line bg-white p-8 md:p-10">
         <p className="eyebrow text-orange">Live roles</p>
@@ -79,7 +108,7 @@ export function JobSearch() {
       <form onSubmit={onSubmit} role="search" aria-label="Search jobs" className="grid gap-3 rounded-2xl border border-line bg-white p-4 md:grid-cols-[1fr_1fr_1.4fr_auto] md:items-end">
         <Select id={`${id}-location`} label={jobsPage.filters.location} value={draft.location} onChange={(e) => setDraft((d) => ({ ...d, location: e.target.value }))}>
           <option value="">All locations</option>
-          {locations.map((l) => (
+          {(countries.includes(draft.location) || !draft.location ? countries : [draft.location, ...countries]).map((l) => (
             <option key={l} value={l}>
               {l}
             </option>
@@ -87,7 +116,7 @@ export function JobSearch() {
         </Select>
         <Select id={`${id}-category`} label={jobsPage.filters.category} value={draft.category} onChange={(e) => setDraft((d) => ({ ...d, category: e.target.value }))}>
           <option value="">All categories</option>
-          {categories.map((c) => (
+          {(categories.includes(draft.category) || !draft.category ? categories : [draft.category, ...categories]).map((c) => (
             <option key={c} value={c}>
               {c}
             </option>
@@ -100,15 +129,23 @@ export function JobSearch() {
         </Button>
       </form>
 
-      <div id="job-results" className="scroll-mt-28">
+      <div id="job-results" className="scroll-mt-28" aria-busy={loading}>
         <p className="mt-6 text-sm text-stone" aria-live="polite">
-          {jobs === null ? 'Loading roles…' : filtered.length === 0 ? 'No roles match your search.' : `${filtered.length} ${filtered.length === 1 ? 'role' : 'roles'}`}
+          {loading && !data ? 'Loading roles…' : error && !data ? '' : total === 0 ? 'No roles match your search.' : `${total} ${total === 1 ? 'role' : 'roles'}${pages > 1 ? ` · page ${Math.min(page, pages)} of ${pages}` : ''}`}
         </p>
-        {jobs && filtered.length === 0 ? (
+        {error && !data ? (
+          <div role="alert" className="mt-5 rounded-2xl border border-dashed border-line p-8 text-center">
+            <p className="font-display text-2xl text-ink">Roles could not be loaded</p>
+            <p className="body-sm mt-2 text-stone">{error}</p>
+            <Button type="button" variant="outline" className="mt-5" onClick={() => fetchPage()}>
+              Try again
+            </Button>
+          </div>
+        ) : data && items.length === 0 ? (
           <div className="mt-5 rounded-2xl border border-dashed border-line p-8 text-center">
-            <p className="font-display text-2xl text-ink">Try a broader search</p>
+            <p className="font-display text-2xl text-ink">{page > 1 ? 'Nothing on this page' : 'Try a broader search'}</p>
             <div className="mt-5 flex flex-wrap justify-center gap-3">
-              <Button type="button" variant="outline" onClick={() => { setDraft({ location: '', category: '', q: '' }); setParams(new URLSearchParams()) }}>
+              <Button type="button" variant="outline" onClick={clear}>
                 Clear filters
               </Button>
               <Button to="#register" arrow>
@@ -117,15 +154,19 @@ export function JobSearch() {
             </div>
           </div>
         ) : (
-          <Stagger as="ul" key={`${location}-${category}-${q}-${current}`} className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4" stagger={0.05}>
-            {visible.map((j) => (
+          <Stagger as="ul" key={`${location}-${category}-${q}-${page}`} className={cn('mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4 transition-opacity', loading && 'opacity-60')} stagger={0.05}>
+            {items.map((j) => (
               <StaggerItem as="li" key={j.id}>
-                <Link to={`/find-a-job/${j.id}`} className="group relative flex h-full min-h-52 flex-col justify-between overflow-hidden rounded-2xl border border-line bg-white p-6 transition-[border-color,transform,box-shadow] duration-300 hover:-translate-y-0.5 hover:border-ink hover:shadow-[0_24px_50px_-30px_rgba(0,0,0,0.35)]">
+                <Link to={`/find-a-job/${j.slug}`} className="group relative flex h-full min-h-52 flex-col justify-between overflow-hidden rounded-2xl border border-line bg-white p-6 transition-[border-color,transform,box-shadow] duration-300 hover:-translate-y-0.5 hover:border-ink hover:shadow-[0_24px_50px_-30px_rgba(0,0,0,0.35)]">
                   <div>
                     <h3 className="font-display text-[1.35rem] leading-snug text-ink transition-colors group-hover:text-orange">{j.title}</h3>
-                    <p className="mt-2 text-sm text-stone">{j.location}</p>
+                    {j.company_name && <p className="mt-1.5 text-sm font-semibold text-ink/80">{j.company_name}</p>}
+                    <p className="mt-1.5 text-sm text-stone">{j.location}</p>
                   </div>
-                  <p className="mt-5 text-sm text-stone">{j.posted}</p>
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-sm text-stone">
+                    <span>{j.posted}</span>
+                    {formatSalary(j) && <span className="font-semibold text-ink">{formatSalary(j)}</span>}
+                  </div>
                   <span aria-hidden="true" className="absolute right-0 bottom-0 size-8 rounded-tl-2xl bg-orange transition-transform duration-300 group-hover:scale-125" />
                 </Link>
               </StaggerItem>
@@ -135,7 +176,7 @@ export function JobSearch() {
         {pages > 1 && (
           <nav aria-label="Pagination" className="mt-8 flex flex-wrap items-center justify-center gap-2">
             {Array.from({ length: pages }, (_, i) => i + 1).map((p) => (
-              <button key={p} type="button" onClick={() => setPage(p)} aria-current={p === current ? 'page' : undefined} className={cn('inline-flex size-11 items-center justify-center rounded-full text-sm font-semibold transition-colors', p === current ? 'bg-orange text-white' : 'hover:bg-sand')}>
+              <button key={p} type="button" onClick={() => setPage(p)} aria-current={p === page ? 'page' : undefined} className={cn('inline-flex size-11 items-center justify-center rounded-full text-sm font-semibold transition-colors', p === page ? 'bg-orange text-white' : 'hover:bg-sand')}>
                 {p}
               </button>
             ))}

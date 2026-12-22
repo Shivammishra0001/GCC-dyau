@@ -11,6 +11,8 @@ const lazy = (loader: () => Promise<{ default: React.ComponentType }>) => async 
  * Case studies, testimonials, team profiles and articles are added when the business supplies them.
  */
 export const router = createBrowserRouter([
+  // Admin portal: separate shell (no public header/footer), lazy-loaded, server-side session auth.
+  { path: '/admin/*', lazy: lazy(() => import('../admin/AdminApp')) },
   {
     path: '/',
     Component: SiteLayout,
