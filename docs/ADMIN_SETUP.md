@@ -12,7 +12,7 @@ pnpm admin:setup --email you@yourdomain --password '…' --name 'Your Name'
 # or supply a pre-computed bcrypt hash instead of a password:
 ADMIN_PASSWORD_HASH='$2a$12$…' pnpm admin:setup
 ```
-Re-running with the same email rotates the password. Remove `ADMIN_PASSWORD` from the environment after provisioning in production. The current local administrator is `contact@dyau.ai` (provisioned 30 Nov 2026 from `.env`); the password it was given is weak and should be rotated before launch (Settings → Change password).
+Re-running with the same email rotates the password. Remove `ADMIN_PASSWORD` from the environment after provisioning in production. The current local administrator is `contact@dyau.ai` (provisioned 30 Nov 2026 from `.env`); its password was rotated to a generated 24-character value on 22 Dec 2026 and lives only in the gitignored `.env` (`ADMIN_PASSWORD`). Rotate again on launch and remove the variable from the production environment afterwards.
 
 ## Signing in
 - Link: **Admin Login** in the website footer (and at the bottom of the mobile menu) → `/admin/login`.
