@@ -1,13 +1,13 @@
 import pg from 'pg'
 import type { Config } from '../config.js'
+import { connectionOptions } from './connection.js'
 
 export type Db = pg.Pool
 export type Queryable = pg.Pool | pg.PoolClient
 
 export function createPool(config: Config): pg.Pool {
   return new pg.Pool({
-    connectionString: config.DATABASE_URL,
-    ssl: config.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
+    ...connectionOptions(config),
     max: 10,
     idleTimeoutMillis: 30_000,
   })
