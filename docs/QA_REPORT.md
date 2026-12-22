@@ -1,5 +1,18 @@
 # DYAU — QA Report
 
+## Production deployment — talent.dyau.ai on DigitalOcean App Platform (22 Dec 2026, latest)
+**Found.** The app was still a Static Site with the local `.env` copied in; `/api/*` returned the SPA HTML and the admin login POST got a 400 from the file host. Builds of the day's commits failed on `ERR_PNPM_IGNORED_BUILDS` (pnpm 12, unapproved esbuild script). The referenced database cluster belonged to another app and was not attached.
+**Fixed.** `pnpm-workspace.yaml` build approval (f4a37dc); Web Service `dyau-web` (port 8080, health `/api/health`, `apps-s-1vcpu-1gb-fixed`) with production env, encrypted `SESSION_SECRET` / `TOKEN_ENCRYPTION_KEY`, storage in PostgreSQL; dedicated database `dyau` in the existing cluster `db-pgsql-blr1-56163`, app added as trusted source; `server/db/connection.ts` strips `sslmode=require` so `DATABASE_SSL` governs TLS against the managed CA (024c903); admin provisioned once from a temporarily trusted IP, removed afterwards.
+
+| Check | Result |
+|---|---|
+| Deployment `49513096` of commit `024c903` | ACTIVE |
+| `GET /api/health` → `{"ok":true}` · `GET /api/jobs` JSON · `/admin/login` HTML | PASS |
+| `POST /api/admin/auth/login` with the provisioned administrator | 200 |
+| Browser: login → dashboard renders, 3 integration badges, 0 page errors; public Find a Job page loads | PASS |
+| Production database: 6 migrations applied, 1 super_admin, 0 jobs (fresh) | PASS |
+| Not configured yet | email provider (`EMAIL_PROVIDER=none`), AI model (rule-based matcher until set in Admin → Integrations), Spaces storage (resumes stored in PostgreSQL) |
+
 ## Score visibility fix — applications showed no score in the admin dashboard (2 Dec 2026, latest)
 **Cause.** Screening worked (the real application had `ai_status = completed`, `ai_score = 38.00`, evaluation by `qwen3:8b`), but (1) the Overview page's "Recent applications" query and table never included the score, and (2) the local model takes minutes (4 m 25 s for that application) while the Applications / Screening / detail pages showed a bare "no score" and never refreshed.
 **Fix.** `dashboardStats` now selects `ai_status` + `ai_score`; Overview has a **Match** column; the `Score` pill explains a missing score (`screening…` with a pulse, `failed`, `AI off`, or `no score`); Overview, Applications, AI Resume Screening, the application page and the screening panel auto-refresh every 8–10 s while any visible application is still `pending / queued / processing`, and stop once every row has a result. Background reloads no longer flash "Loading…" (`useAsync` keeps the current data).
