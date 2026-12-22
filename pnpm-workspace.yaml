@@ -1,2 +1,3 @@
+# pnpm 12 build-script approval (CI fails on unapproved install scripts). Older pnpm reads "pnpm.onlyBuiltDependencies" in package.json.
 allowBuilds:
-  esbuild: set this to true or false
+  esbuild: true
