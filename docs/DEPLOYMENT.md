@@ -31,6 +31,21 @@ pnpm start            # NODE_ENV=production node server-dist/index.js   (runs mi
 5. Deploy. The server applies migrations on boot. Visit `/admin/login`.
 6. **Domain & TLS:** Settings → Domains → add `www.dyau.ai`, point DNS CNAME at the App Platform target; TLS is automatic. Set `PUBLIC_ORIGIN` to the final origin (needed for CSRF origin checks and reset links) and enter the same URL in Admin → Content → Site settings → Production site URL.
 
+## Current App Platform configuration (talent.dyau.ai, app `gcc`, region blr)
+State found on 22 Dec 2026: the component was still a **Static Site** with the local `.env` copied in (localhost origins, `local` storage, Ollama on 127.0.0.1), so `/api/*` returned the SPA's HTML and the admin portal could not work. Target shape:
+
+| Setting | Value |
+|---|---|
+| Component | Web Service `dyau-web`, GitHub `Shivammishra0001/GCC-dyau` branch `main`, deploy on push |
+| Build / run | `pnpm install --frozen-lockfile && pnpm build` / `pnpm start`, HTTP port `8080`, health check `/api/health` |
+| Instance | `apps-s-1vcpu-1gb-fixed` (1 GB is needed for PDF parsing; 512 MB risks OOM) |
+| Database | existing managed cluster `db-pgsql-blr1-56163` attached as component `db`, **its own database `dyau`** (never `defaultdb`, which belongs to another app), `DATABASE_URL=${db.DATABASE_URL}`, `DATABASE_SSL=true` |
+| Env | `NODE_ENV=production`, `PORT=8080`, `TRUST_PROXY=true`, `PUBLIC_ORIGIN=https://talent.dyau.ai`, `SESSION_SECRET` (secret), `SESSION_TTL_HOURS=12`, `RESUME_STORAGE_PROVIDER=db`, `RESUME_MAX_MB=5`, `JD_MAX_MB=10`, `EMAIL_PROVIDER=none` until Resend is configured, `QUEUE_WORKER=true`, `TOKEN_ENCRYPTION_KEY` (secret), `INTEGRATION_SETTINGS=db` |
+| AI | not set in env (no Ollama on App Platform). Configure Anthropic or an OpenAI-compatible endpoint from Admin → Integrations; until then screening uses the rule-based matcher and says so |
+| Admin | provision once with `pnpm admin:setup --email … --password …` against the production `DATABASE_URL` (from a machine added as a trusted source, or the App console); never keep `ADMIN_PASSWORD` in the app env |
+
+Build note: pnpm 12 fails CI installs with `ERR_PNPM_IGNORED_BUILDS` unless install scripts are approved; `pnpm-workspace.yaml` (`allowBuilds: esbuild: true`) and `package.json` (`pnpm.onlyBuiltDependencies`) carry that approval.
+
 ## Self-hosted VM (alternative)
 Node 22+, PostgreSQL 14+, a process manager (`pm2 start server-dist/index.js --name dyau`), Nginx reverse proxy with `proxy_set_header X-Forwarded-Proto $scheme` and `TRUST_PROXY=true`, TLS via Let's Encrypt, firewall allowing 80/443 only (PostgreSQL bound to localhost). `local` resume storage is acceptable here with a backed-up disk.
 
