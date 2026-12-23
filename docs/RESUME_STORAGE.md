@@ -30,3 +30,7 @@ Create the bucket **private** (no public listing, no CDN), restrict the key to t
 
 ## Retention
 Decide a retention period with legal advice (candidate data law in India's DPDP Act and, for international candidates, GDPR). Deleting a candidate row cascades to `resumes` metadata; add a scheduled job that also removes the underlying object/blob (`storage.remove(key)`) — not yet automated.
+
+
+## `google_drive` (Talent Data Bank, 23 Dec 2026)
+Organisation-level Google Drive connection managed under Admin → Integrations. CVs are staged in PostgreSQL (`resume_blobs`) and uploaded by the `upload_resume` job (idempotent via `appProperties {resumeId, sha256}`); keys are `gdrive:<fileId>`. A storage router keeps older `local`/`db`/`s3` keys readable after switching provider. Minimum scope `drive.file`; optional extended `drive` scope for importing from arbitrary folders. Details, folder layout, reconcile and deletion semantics: `docs/TALENT_DATA_BANK.md` §5.

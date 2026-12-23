@@ -21,6 +21,8 @@ import { adminAuthRoutes } from './auth.js'
 import { integrationRoutes } from './integrations.js'
 import { recruitmentRoutes } from './recruitment.js'
 import { sourcingRoutes } from './sourcing.js'
+import { talentRoutes } from './talent.js'
+import { talentStorageRoutes } from './talentStorage.js'
 
 const page = z.object({ page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(100).default(25) })
 const uuid = z.object({ id: z.string().uuid() })
@@ -33,6 +35,8 @@ export function adminRoutes(ctx: AppContext) {
   r.use(recruitmentRoutes(ctx))
   r.use(sourcingRoutes(ctx))
   r.use(integrationRoutes(ctx))
+  r.use(talentStorageRoutes(ctx))
+  r.use(talentRoutes(ctx))
 
   // ---- dashboard / analytics / activity / notifications ----
   r.get('/dashboard', wrap(async (_req, res) => res.json(await dashboardStats(ctx.db))))

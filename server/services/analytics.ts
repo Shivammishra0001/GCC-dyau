@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { Queryable } from '../db/pool.js'
 
-export const eventNames = ['page_view', 'job_view', 'application_start', 'application_submit', 'hire_talent_click', 'employer_enquiry_submit', 'enquiry_submit'] as const
+export const eventNames = ['page_view', 'job_view', 'application_start', 'application_submit', 'hire_talent_click', 'employer_enquiry_submit', 'enquiry_submit', 'resume_submit_start', 'resume_submit'] as const
 
 export const eventInput = z.object({
   event: z.enum(eventNames),

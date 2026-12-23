@@ -21,6 +21,7 @@ export const router = createBrowserRouter([
       { index: true, Component: HomePage },
       { path: 'find-a-job', lazy: lazy(() => import('../pages/FindJobPage')) },
       { path: 'find-a-job/:id', lazy: lazy(() => import('../pages/JobDetailPage')) },
+      { path: 'submit-resume', lazy: lazy(() => import('../pages/SubmitResumePage')) },
       { path: 'talent-solutions', lazy: lazy(() => import('../pages/TalentSolutionsPage')) },
       { path: 'talent-solutions/:slug', lazy: lazy(() => import('../pages/TalentSolutionDetailPage')) },
       { path: 'our-expertise', lazy: lazy(() => import('../pages/OurExpertisePage')) },

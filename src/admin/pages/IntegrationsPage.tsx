@@ -19,7 +19,13 @@ export function IntegrationsPage() {
   const { user } = useAdminAuth()
   const [params] = useSearchParams()
   const { data, error, reload } = useAsync(() => admin.integrations(), [])
-  const [msg, setMsg] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(params.get('google') === 'connected' ? { kind: 'success', text: 'Google Calendar connected.' } : params.get('google') === 'error' ? { kind: 'error', text: 'Google connection failed. Check the server log and the OAuth redirect URI.' } : null)
+  const [msg, setMsg] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(
+    params.get('google') === 'connected' ? { kind: 'success', text: 'Google Calendar connected.' }
+      : params.get('google') === 'error' ? { kind: 'error', text: 'Google connection failed. Check the server log and the OAuth redirect URI.' }
+      : params.get('drive') === 'connected' ? { kind: 'success', text: 'Google Drive connected. The Talent Data Bank folders are ready and any staged CVs are being uploaded.' }
+      : params.get('drive') === 'error' ? { kind: 'error', text: `Google Drive connection failed${params.get('reason') ? `: ${params.get('reason')}` : '. Check the server log and that the Drive redirect URI is authorised.'}` }
+      : null,
+  )
   const [syncing, setSyncing] = useState(false)
   if (error) return <Alert>{error}</Alert>
   if (!data) return <p className="text-sm text-stone">Loading…</p>
@@ -44,6 +50,7 @@ export function IntegrationsPage() {
         {data.settings.integrations.map((i) => (
           <IntegrationCard key={i.id} view={i} editable={editable} canManage={canManage} onChange={reload} notify={(kind, text) => setMsg({ kind, text })}>
             {i.id === 'google' && <GoogleConnection data={data} reload={reload} notify={(kind, text) => setMsg({ kind, text })} />}
+            {i.id === 'google_drive' && <DriveConnection notify={(kind, text) => setMsg({ kind, text })} onChange={reload} />}
             {i.id === 'ai' && <ModelRoles data={data} />}
             {i.id === 'email' && canManage && i.status === 'connected' && <TestEmailButton />}
           </IntegrationCard>
@@ -150,6 +157,67 @@ function GoogleConnection({ data, reload, notify }: { data: NonNullable<Awaited<
           )}
         </>
       ) : canConnect ? <div><Btn size="sm" onClick={connect}>Connect my Google Calendar</Btn></div> : <p className="text-xs text-stone">Your role cannot connect a calendar.</p>}
+    </div>
+  )
+}
+
+const fmtBytes = (v: string | null | undefined) => { const n = Number(v); return !v || !Number.isFinite(n) ? 'unknown' : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(0)} MB` }
+
+/** Organisation-level Google Drive for the Talent Data Bank. Connect / health / retry / reconcile / disconnect are real server calls. */
+function DriveConnection({ notify, onChange }: { notify: (kind: 'success' | 'error' | 'info', text: string) => void; onChange: () => void }) {
+  const { user } = useAdminAuth()
+  const { data, error, reload } = useAsync(() => admin.driveStatus(), [])
+  const [busy, setBusy] = useState<string | null>(null)
+  const [extended, setExtended] = useState(false)
+  const canConfigure = Boolean(user && ['super_admin', 'admin'].includes(user.role))
+  if (error) return <Alert>{error}</Alert>
+  if (!data) return <p className="text-xs text-stone">Loading…</p>
+  const c = data.connection
+  const run = async (label: string, fn: () => Promise<void>) => {
+    setBusy(label)
+    try { await fn(); reload(); onChange() } catch (e) { notify('error', e instanceof ApiError ? e.message : 'Request failed') } finally { setBusy(null) }
+  }
+  const connect = () => run('connect', async () => { const { url } = await admin.driveConnectUrl(extended); window.location.href = url })
+  if (!data.configured) {
+    return (
+      <div className="grid gap-1 text-xs text-stone">
+        <p>Uses the Google OAuth client from the Calendar card. Enable the <strong>Google Drive API</strong> on that Google Cloud project and add this redirect URI, then connect the organisation account here.</p>
+        <code className="rounded bg-offwhite px-2 py-1 break-all">{data.redirectUri}</code>
+      </div>
+    )
+  }
+  const connected = c && c.status !== 'disconnected'
+  return (
+    <div className="grid gap-2 rounded-lg border border-line p-3">
+      <p className="text-xs font-semibold">Organisation Drive account</p>
+      {connected ? (
+        <>
+          <p className="text-xs text-stone">
+            {c.status === 'connected' ? 'Connected as' : c.status === 'revoked' ? 'Access revoked for' : 'Error on'} <strong>{c.account_email ?? 'unknown account'}</strong>
+            {c.connected_by_email && <> · connected by {c.connected_by_email}</>} · {c.extended ? 'extended access (drive)' : 'minimum access (drive.file)'}
+          </p>
+          {data.rootUrl && <a href={data.rootUrl} target="_blank" rel="noreferrer" className="text-xs font-semibold text-accent underline">Open the “GCC Talent Data Bank” folder in Drive</a>}
+          {c.usage && <p className="text-xs text-stone">Drive usage {fmtBytes(c.usage.usage)} of {c.usage.limit ? fmtBytes(c.usage.limit) : 'unlimited'} · checked {fmt(c.usage.at)}{c.last_upload_at && <> · last upload {fmt(c.last_upload_at)}</>}</p>}
+          <p className="text-xs text-stone">CVs: <strong>{data.counts.stored_in_drive}</strong> in Drive · {data.counts.staged} staged · {data.counts.uploading} uploading · <span className={data.counts.upload_failed ? 'text-red-700' : ''}>{data.counts.upload_failed} failed</span> · <span className={data.counts.missing ? 'text-red-700' : ''}>{data.counts.missing} missing</span></p>
+          {c.last_error && <p className="text-xs text-red-700">Last error ({fmt(c.last_error_at)}): {c.last_error}</p>}
+          {data.lastSync && <p className="text-xs text-stone">Last reconciliation {fmt(data.lastSync.started_at)} · {data.lastSync.status} · {data.lastSync.checked} checked, {data.lastSync.missing} missing, {data.lastSync.repaired} repaired, {data.lastSync.orphans} orphan file(s)</p>}
+          {canConfigure && (
+            <div className="flex flex-wrap gap-2">
+              <Btn size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => run('health', async () => { const r = await admin.driveHealth(); notify(r.ok ? 'success' : 'error', r.ok ? 'Google Drive reachable; quota and folders verified.' : r.error ?? 'Health check failed') })}>{busy === 'health' ? 'Checking…' : 'Check now'}</Btn>
+              {data.counts.staged + data.counts.upload_failed > 0 && <Btn size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => run('retry', async () => { const r = await admin.driveRetryUploads(); notify('info', `${r.queued} upload(s) queued.`) })}>Retry uploads</Btn>}
+              <Btn size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => run('reconcile', async () => { await admin.driveReconcile(); notify('info', 'Reconciliation queued; results appear here when the worker finishes.') })}>Reconcile</Btn>
+              {c.status !== 'connected' && <Btn size="sm" disabled={Boolean(busy)} onClick={connect}>Reconnect</Btn>}
+              <Btn size="sm" variant="danger" disabled={Boolean(busy)} onClick={() => { if (window.confirm('Disconnect Google Drive? Files already in Drive stay there but cannot be opened from the dashboard until an account is reconnected. New CVs will wait in staging.')) void run('disconnect', () => admin.driveDisconnect()) }}>Disconnect</Btn>
+            </div>
+          )}
+        </>
+      ) : canConfigure ? (
+        <div className="grid gap-2">
+          <label className="flex items-start gap-2 text-xs text-stone"><input type="checkbox" className="mt-0.5" checked={extended} onChange={(e) => setExtended(e.target.checked)} /> <span>Request extended access (full Drive). Only needed to use an existing root folder ID or to import CVs from folders the app did not create.</span></label>
+          <div><Btn size="sm" disabled={Boolean(busy)} onClick={connect}>Connect Google Drive</Btn></div>
+          <p className="text-xs text-stone">Default scope is <code>drive.file</code>: the app only sees folders and files it creates. Tokens are encrypted on the server and never sent to the browser.</p>
+        </div>
+      ) : <p className="text-xs text-stone">Not connected. A super admin or admin connects the organisation account.</p>}
     </div>
   )
 }

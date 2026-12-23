@@ -12,6 +12,7 @@ import { getPublished, getSettings, listCollection } from '../services/content.j
 import { contactInput, employerInput, submitContact, submitEmployer, subscribe } from '../services/enquiries.js'
 import { readJobDocument } from '../services/jobDocuments.js'
 import { getPublishedJob, listPublishedJobs } from '../services/jobs.js'
+import { describeUpdateToken, onResumeSubmitted, resumeSubmissionInput, submissionStatusForCandidate, submitResume } from '../services/talent/submissions.js'
 import { onApplicationSubmitted } from '../services/workflow.js'
 
 const VISITOR_COOKIE = 'dy_vid'
@@ -57,6 +58,23 @@ export function publicRoutes(ctx: AppContext) {
     // background: receipt email + resume processing (never inside the HTTP transaction)
     onApplicationSubmitted(ctx.db, ctx.config, result.applicationId).catch((e) => console.error('[workflow] intake hook failed', e))
     res.status(201).json({ ok: true, applicationId: result.applicationId, jobTitle: result.jobTitle })
+  }))
+
+  // ---- Talent Data Bank: "Submit Your Resume" (durable acceptance; processing happens in background jobs) ----
+  r.post('/talent/submissions', publicWriteLimiter, upload.single('resume'), validate(resumeSubmissionInput), wrap(async (req, res) => {
+    if (!req.file) throw badRequest('Attach your CV as a PDF or Word document.')
+    const body = req.body as z.infer<typeof resumeSubmissionInput>
+    const receipt = await submitResume(ctx.db, ctx.storage, ctx.config, { ...body, resume: { buffer: req.file.buffer, originalName: req.file.originalname }, ip: clientIp(req), userAgent: req.get('user-agent') ?? null })
+    onResumeSubmitted(ctx.db, ctx.config, receipt).catch((e) => console.error('[talent] post-submission hook failed', e))
+    res.status(receipt.replay ? 200 : 201).json({ ok: true, reference: receipt.reference, candidateReference: receipt.candidateReference, kind: receipt.kind })
+  }))
+  r.get('/talent/submissions/:reference', validate(z.object({ email: z.string().trim().email().max(200) }), 'query'), wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store')
+    res.json(await submissionStatusForCandidate(ctx.db, String(req.params.reference), (req.query as { email: string }).email))
+  }))
+  r.get('/talent/update-link/:token', wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store')
+    res.json(await describeUpdateToken(ctx.db, ctx.config, String(req.params.token)))
   }))
 
   r.post('/enquiries', publicWriteLimiter, upload.single('cv'), validate(contactInput), wrap(async (req, res) => {

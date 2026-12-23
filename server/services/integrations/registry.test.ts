@@ -16,7 +16,7 @@ const check = (id: string, c: ReturnType<typeof cfg>, fetchImpl: typeof fetch) =
 describe('integration registry', () => {
   it('every field maps onto a configuration key the environment also accepts', () => {
     for (const k of MANAGED_KEYS) expect(configKeys, k).toContain(k)
-    expect(INTEGRATIONS.map((i) => i.id)).toEqual(['ai', 'email', 'google', 'storage', 'sourcing_feed', 'linkedin', 'naukri'])
+    expect(INTEGRATIONS.map((i) => i.id)).toEqual(['ai', 'email', 'google', 'storage', 'google_drive', 'sourcing_feed', 'linkedin', 'naukri'])
   })
   it('Ollama: reports installed and missing models per role', async () => {
     const c = cfg({ AI_BASE_URL: 'http://127.0.0.1:11434', AI_MODEL: 'qwen3:8b', AI_EMBED_MODEL: 'bge-m3', AI_LIGHT_MODEL: 'qwen2.5:1.5b' })

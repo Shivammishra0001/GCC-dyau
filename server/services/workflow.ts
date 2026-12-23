@@ -12,6 +12,7 @@ import { cancelByKeyPrefix, enqueue } from './queue.js'
 import { readResume } from './resumes.js'
 import type { Role } from './rbac.js'
 import { computeSemanticSignal, type SemanticSignal } from './semantic.js'
+import { ensureSubmissionForApplication } from './talent/submissions.js'
 import { aiConfigured, analyseJob, deterministicEvaluation, getJobWeights, llmEvaluation, resolveAiProvider, saveEvaluation } from './screening.js'
 
 /* ------------------------------------------------------------------ */
@@ -105,6 +106,8 @@ export async function onApplicationSubmitted(db: Queryable, config: Config, appl
     await queueEmail(db, { templateKey: 'application_received', to: app.email, vars: { candidate_name: app.full_name, job_title: app.job_title, job_location: app.job_location, application_id: applicationId, company_name: config.COMPANY_NAME }, relatedType: 'application', relatedId: applicationId, idempotencyKey: `application_received:${applicationId}` })
   }
   await enqueue(db, 'process_application', { applicationId }, { idempotencyKey: `process:${applicationId}` })
+  // the CV also enters the Talent Data Bank (own pipeline, own statuses); a failure here must not affect the application
+  await ensureSubmissionForApplication(db, config, applicationId).catch((e) => console.error('[talent] could not queue data-bank processing for application', applicationId, (e as Error).message))
 }
 
 /** Worker: extract resume text/structure, then evaluate. Idempotent — re-running overwrites the extraction and appends a new evaluation only if none exists for this resume. */

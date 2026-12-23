@@ -91,13 +91,15 @@ export async function listPublishedJobs(db: Queryable, f: PublicJobFilter) {
   if (f.country) { params.push(f.country); where.push(`country = $${params.length}`) }
   if (f.category) { params.push(f.category); where.push(`category = $${params.length}`) }
   const w = `WHERE ${where.join(' AND ')}`
-  const [total, facets] = await Promise.all([
+  const [total, facets, categoryCounts] = await Promise.all([
     db.query<{ count: string }>(`SELECT count(*) FROM jobs ${w}`, params),
     db.query<{ countries: string[] | null; categories: string[] | null }>(`SELECT array_agg(DISTINCT country ORDER BY country) AS countries, array_agg(DISTINCT category ORDER BY category) FILTER (WHERE category IS NOT NULL) AS categories FROM jobs WHERE ${LIVE}`),
+    // per-category counts over the whole live set (not the current filter) so the category strip always shows every category
+    db.query<{ category: string; count: string }>(`SELECT category, count(*)::text AS count FROM jobs WHERE ${LIVE} AND category IS NOT NULL GROUP BY category ORDER BY category`),
   ])
   params.push(f.limit, (f.page - 1) * f.limit)
   const rows = await db.query(`SELECT ${publicCols} FROM jobs ${w} ORDER BY published_at DESC, id DESC LIMIT $${params.length - 1} OFFSET $${params.length}`, params)
-  return { items: rows.rows, total: Number(total.rows[0].count), page: f.page, limit: f.limit, facets: { countries: facets.rows[0].countries ?? [], categories: facets.rows[0].categories ?? [] } }
+  return { items: rows.rows, total: Number(total.rows[0].count), page: f.page, limit: f.limit, facets: { countries: facets.rows[0].countries ?? [], categories: facets.rows[0].categories ?? [], categoryCounts: categoryCounts.rows.map((r) => ({ category: r.category, count: Number(r.count) })) } }
 }
 
 export async function getJob(db: Queryable, idOrSlug: string) {

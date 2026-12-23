@@ -81,7 +81,7 @@ export function relative(iso: string) {
 }
 
 export type JobListFilter = { q?: string; country?: string; category?: string; page?: number; limit?: number }
-export type JobListPage = { items: PublicJob[]; total: number; page: number; limit: number; facets: { countries: string[]; categories: string[] } }
+export type JobListPage = { items: PublicJob[]; total: number; page: number; limit: number; facets: { countries: string[]; categories: string[]; categoryCounts: { category: string; count: number }[] } }
 
 /**
  * Server-side listing: the API applies the single visibility rule (published, not past its closing date), sorts newest

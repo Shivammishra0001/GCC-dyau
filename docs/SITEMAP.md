@@ -17,6 +17,8 @@ Rule (V2 brief §13): **no empty routes**. A route exists only when it has origi
 | `/insights` | Insights | BUILT | editorial framing, four planned themes, subscribe | `pages/InsightsPage.tsx` |
 | `/privacy-policy` | Privacy Policy | BUILT · interim statement | legal text CONTENT REQUIRED | `pages/PrivacyPolicyPage.tsx` |
 | `/find-a-job/:slug` | Job detail + application form | BUILT · data from PostgreSQL via `/api/jobs` | published jobs only | `pages/JobDetailPage.tsx`, `features/jobs/ApplicationForm.tsx` |
+| `/submit-resume` (+ `?update=<token>`) | Submit Your CV — Talent Data Bank portal | BUILT · functional (NEW feature copy, see CONTENT_SOURCE_MAP) | submission form, consent, receipt, signed update link, status lookup | `pages/SubmitResumePage.tsx`, `features/talent/SubmitResumeForm.tsx` |
+| `/admin/talent`, `/admin/talent/candidates`, `/admin/talent/candidates/:id`, `/admin/talent/match`, `/admin/talent/duplicates`, `/admin/talent/imports(/:id)` | Talent Data Bank (admin) | BUILT · functional | see `docs/TALENT_DATA_BANK.md` | `src/admin/pages/talent/*` |
 | `/admin/*` | Admin portal (login, dashboard, jobs incl. JD upload / editor / `:id/preview`, pipeline, screening, automation, team, reports, integrations, communications, candidates, applications, interviews, analytics, activities, content, settings) | BUILT · session-protected, `noindex` | `src/admin/` | `admin/AdminApp.tsx` |
 | `*` | 404 | BUILT | — | `pages/NotFoundPage.tsx` |
 

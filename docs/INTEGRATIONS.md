@@ -25,3 +25,7 @@ See `docs/API_DOCUMENTATION.md` → "Integrations".
 - Back up `integration_settings` with the database; it holds encrypted credentials.
 - To freeze a deployment to infrastructure-managed configuration, set `INTEGRATION_SETTINGS=env`.
 - Dev: `pnpm test` covers precedence, validation, encryption, lock mode, version reload and every check with fake providers; `pnpm test:e2e` configures a local fake licensed feed from the API and verifies that Scraping sees it without a restart.
+
+
+## Google Drive (Talent Data Bank storage, 23 Dec 2026)
+Card **Google Drive** on the Integrations page (fields `GOOGLE_DRIVE_FOLDER_ID`, `GOOGLE_SHARED_DRIVE_ID`; reuses `GOOGLE_CLIENT_ID/SECRET`). Status is `not_configured` until the OAuth client exists, `authorization_required` until an administrator connects, `connected` only after a live `about` round-trip. Actions: connect (minimum scope `drive.file` + `userinfo.email`; optional extended `drive` for imports from arbitrary folders), check now, retry uploads, reconcile, reconnect, disconnect (revokes the token). Redirect URI: `<PUBLIC_ORIGIN>/api/admin/integrations/drive/callback` — add it to the Google OAuth client and enable the **Google Drive API** in the same project. Not verified against Google in this environment (no client available); the REST layer is unit-tested against a fake Drive server.

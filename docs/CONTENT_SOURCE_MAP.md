@@ -21,6 +21,7 @@ Per the V2 brief (§3, §16) the Aventus PDFs and Pinterest references were used
 | About — story, values | `content/pages.ts#aboutPage` | Original, from positioning and values only |
 | Hire Talent — reasons, form labels | `content/pages.ts#hireTalentPage` | Original |
 | Contact, Jobs, Privacy | `content/pages.ts` | Original interim statements |
+| Submit Your CV page — hero, steps, form labels, consent wording, receipt, status lookup (NEW, 23 Dec 2026) | `content/talent.ts` | Original feature copy written for the Talent Data Bank portal; not from the source PDFs. Consent sentences reference the site's Privacy Policy; no claims about the business were added. |
 | Footer blurb, newsletter copy, legal line | `content/navigation.ts`, `content/site.ts` | Original |
 
 ## Wording guardrails observed

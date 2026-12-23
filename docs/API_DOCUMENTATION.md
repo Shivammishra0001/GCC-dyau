@@ -14,6 +14,9 @@ Base path `/api`. All responses are JSON unless noted. Errors: `{ "error": strin
 | GET | `/jobs?q&search&country&location&category&page&limit` | — | `{ items: Job[], total, page, limit, facets: { countries[], categories[] } }` — published and not past `closes_at`, **newest publication first**, paged (`limit` 1–50, default 12). `q` (alias `search`) matches title, location, company, category and required skills. Same visibility rule for the default listing and any search. `Cache-Control: no-store` |
 | GET | `/jobs/:idOrSlug` | — | `Job` or 404 |
 | GET | `/jobs/:id/document` | — | the original uploaded JD (PDF/DOCX, inline) **only** when the job is live and an admin switched on `sourceDocumentPublic`; otherwise 404. Never lists or exposes documents of unpublished jobs. |
+| POST | `/talent/submissions` | multipart: `fullName`, `email`, `phone?`, `location?`, `currentDesignation?`, `currentCompany?`, `totalExperienceYears?`, `skills?`, `preferredLocation?`, `noticePeriod?`, `linkedin?`, `message?`, `consentPrivacy` (required), `consentFutureRoles?`, `clientKey?` (idempotency), `updateToken?` (signed update link), `resume` (file), `website` (honeypot) | `201 { ok, reference, candidateReference, kind }` · `200` on replay of the same `clientKey` · 400 · 413 · 429 |
+| GET | `/talent/submissions/:reference?email=` | reference + the submitting email | `{ reference, status, steps[] }` · 404 when the pair does not match |
+| GET | `/talent/update-link/:token` | signed token from the receipt email | `{ valid, candidate: { fullName, email } }` |
 | POST | `/jobs/:id/apply` | multipart: `fullName`, `email`, `phone?`, `location?`, `headline?`, `linkedin?`, `coverMessage?`, `resume` (file, PDF/DOC/DOCX ≤ `RESUME_MAX_MB`), `website` (honeypot, must be empty) | `201 { ok, applicationId, jobTitle }` · 400 validation/type mismatch · 404 job not open · 409 already applied · 413 too large |
 | POST | `/enquiries` | multipart: `audience` (candidate\|employer), `fullName`, `email`, `enquiry`, `context?`, `cv?` (candidate only) | `201 { ok, id }` |
 | POST | `/employer-enquiries` | JSON: `name`, `company`, `email`, `phone?`, `location?`, `roles`, `details?` | `201 { ok, id }` |
@@ -130,3 +133,7 @@ Base path `/api`. All responses are JSON unless noted. Errors: `{ "error": strin
 | GET | `/reports?days=30` | applications per job, time to decision, conversion, time to hire, pipeline, workload, interviews, screening status [viewer+] |
 
 Retries and timeouts: the browser client does not retry automatically; public forms show the server message and let the visitor resubmit. Duplicate applications are rejected by the database constraint, so a double-click cannot create two records.
+
+
+## Admin — Talent Data Bank (`/api/admin/talent`, session required)
+See `docs/TALENT_DATA_BANK.md` §8 for the endpoint list and §6 for permissions. All list endpoints paginate; `POST /talent/candidates/query` takes the validated filter object (`candidateFilters`) as JSON; `POST /talent/search/translate` returns the filters a sentence was translated into plus optional semantic hits — the client then runs the normal query with them.

@@ -8,7 +8,7 @@ import type { Db, Queryable } from '../db/pool.js'
  *  - failures retry with exponential backoff up to max_attempts, then become `dead` and visible in the admin
  *  - handlers must be idempotent: a job can run twice if a worker dies mid-run (lock expires after LOCK_TTL)
  */
-export type JobType = 'process_application' | 'evaluate_application' | 'send_email' | 'calendar_sync' | 'interview_reminder' | 'extract_job_description' | 'embed_resumes' | 'sourcing_run' | 'sourcing_scheduler'
+export type JobType = 'process_application' | 'evaluate_application' | 'send_email' | 'calendar_sync' | 'interview_reminder' | 'extract_job_description' | 'embed_resumes' | 'sourcing_run' | 'sourcing_scheduler' | 'process_submission' | 'upload_resume' | 'import_batch' | 'import_resume' | 'storage_reconcile' | 'delete_candidate' | 'talent_maintenance'
 export type JobHandler = (payload: Record<string, unknown>, ctx: { jobId: number; attempt: number }) => Promise<unknown>
 
 /** A job still 'running' after this long is treated as abandoned (worker crashed) and claimed again. Must exceed the longest handler (AI_TIMEOUT_MS). */

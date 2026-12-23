@@ -9,6 +9,7 @@ import { googleConfigured } from '../google.js'
 import { lightModelConfigured } from '../classify.js'
 import { resolveAiProvider } from '../llm.js'
 import { sourceById } from '../sourcing/connectors.js'
+import { driveHealth, driveStatus } from '../talent/driveConnection.js'
 
 /**
  * Catalogue of integrations an administrator can configure from the dashboard. Each field maps 1:1 onto a
@@ -135,10 +136,33 @@ async function checkGoogle({ config, db, fetchImpl }: CheckContext): Promise<Che
   return { status: 'connected', detail: `OAuth client valid · ${c.rows[0].n} interviewer calendar(s) connected.`, checks }
 }
 
-async function checkStorage({ config, db }: CheckContext): Promise<CheckResult> {
+const fmtBytes = (v: string | null | undefined) => { const n = Number(v); return !v || !Number.isFinite(n) ? 'unknown' : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(0)} MB` }
+
+/** Real round-trip to Drive (quota + root folder). Never "connected" without it. */
+async function checkDrive({ config, db, fetchImpl }: CheckContext): Promise<CheckResult> {
+  if (!googleConfigured(config)) return { status: 'not_configured', detail: 'Set the Google OAuth client ID and secret (Google Calendar & Meet card) and enable the Google Drive API on that project.', checks: [item('OAuth client', false, 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET missing')] }
+  const st = await driveStatus(db, config)
+  const checks: CheckItem[] = [item('OAuth client', true, `redirect URI ${st.redirectUri}`)]
+  if (!st.connection || st.connection.status === 'disconnected') return { status: 'authorization_required', detail: 'No Google account connected. An administrator must click "Connect Google Drive".', checks: [...checks, item('Account', false, 'not connected')] }
+  const h = await driveHealth(db, config, fetchImpl)
+  if (!h.ok) return { status: h.revoked ? 'authorization_required' : 'error', detail: h.revoked ? `Access for ${st.connection.account_email} was revoked — reconnect.` : `Drive check failed: ${h.error}`, checks: [...checks, item('Account', false, h.error)] }
+  const after = await driveStatus(db, config)
+  checks.push(item('Account', true, `${after.connection?.account_email ?? 'unknown'} · ${after.connection?.extended ? 'extended (drive)' : 'minimum (drive.file)'} scope`))
+  checks.push(item('Root folder', Boolean(after.connection?.root_folder_id), after.rootUrl ?? 'not provisioned'))
+  checks.push(item('Quota', true, `${fmtBytes(h.usage.usage)} used of ${h.usage.limit ? fmtBytes(h.usage.limit) : 'unlimited'}`))
+  const c = after.counts
+  checks.push(item('CVs', c.upload_failed + c.missing === 0, `${c.stored_in_drive} in Drive · ${c.staged + c.uploading} pending · ${c.upload_failed} failed · ${c.missing} missing`))
+  return { status: 'connected', detail: `Connected as ${after.connection?.account_email ?? 'unknown'} · ${c.stored_in_drive} CV(s) in Drive${c.staged + c.uploading ? `, ${c.staged + c.uploading} uploading` : ''}${c.upload_failed ? `, ${c.upload_failed} failed` : ''}.`, checks }
+}
+
+async function checkStorage({ config, db, fetchImpl }: CheckContext): Promise<CheckResult> {
   const checks: CheckItem[] = []
   const counts = await db.query<{ resumes: string; docs: string }>(`SELECT (SELECT count(*) FROM resumes)::text AS resumes, (SELECT count(*) FROM job_documents)::text AS docs`)
   const stored = `${counts.rows[0].resumes} CV(s) and ${counts.rows[0].docs} job document(s) stored`
+  if (config.RESUME_STORAGE_PROVIDER === 'google_drive') {
+    const d = await checkDrive({ config, db, fetchImpl })
+    return { ...d, detail: d.status === 'connected' ? `Google Drive (staged in PostgreSQL until uploaded) · ${stored}. ${d.detail}` : `Google Drive selected but ${d.detail}` }
+  }
   if (config.RESUME_STORAGE_PROVIDER === 'local') {
     const dir = path.resolve(config.RESUME_STORAGE_DIR)
     try { await mkdir(dir, { recursive: true }); const probe = path.join(dir, `.probe-${randomHex(6)}`); await writeFile(probe, 'ok', { mode: 0o600 }); await rm(probe, { force: true }); checks.push(item('Directory', true, `${dir} is writable`)) } catch (e) { return { status: 'error', detail: `Cannot write to ${dir}: ${errText(e)}.`, checks: [item('Directory', false, errText(e))] } }
@@ -213,7 +237,7 @@ export const INTEGRATIONS: IntegrationDef[] = [
   {
     id: 'storage', name: 'Resume storage', description: 'Where CVs and uploaded job descriptions live. Files are private and stream through the authenticated API only.', docs: 'docs/RESUME_STORAGE.md', rebuild: 'storage',
     fields: [
-      { key: 'RESUME_STORAGE_PROVIDER', label: 'Provider', kind: 'select', options: [{ value: 'local', label: 'Local directory' }, { value: 'db', label: 'PostgreSQL (BYTEA)' }, { value: 's3', label: 'S3-compatible bucket' }] },
+      { key: 'RESUME_STORAGE_PROVIDER', label: 'Provider', kind: 'select', options: [{ value: 'local', label: 'Local directory' }, { value: 'db', label: 'PostgreSQL (BYTEA)' }, { value: 's3', label: 'S3-compatible bucket' }, { value: 'google_drive', label: 'Google Drive (Talent Data Bank)' }] },
       { key: 'RESUME_STORAGE_DIR', label: 'Local directory', kind: 'text', placeholder: 'storage/resumes' },
       { key: 'RESUME_STORAGE_BUCKET', label: 'Bucket', kind: 'text' },
       { key: 'RESUME_STORAGE_REGION', label: 'Region', kind: 'text', placeholder: 'ap-south-1' },
@@ -224,6 +248,14 @@ export const INTEGRATIONS: IntegrationDef[] = [
       { key: 'JD_MAX_MB', label: 'Max JD size (MB)', kind: 'number' },
     ],
     check: checkStorage,
+  },
+  {
+    id: 'google_drive', name: 'Google Drive (Talent Data Bank)', description: 'The organisation Google account that holds candidate CVs when the storage provider is Google Drive. Uses the Google OAuth client above with the minimum drive.file scope: the app only sees folders and files it created. Files are staged in PostgreSQL and moved by a background job, so a Drive outage never loses a submission.', docs: 'docs/TALENT_DATA_BANK.md', rebuild: 'storage',
+    fields: [
+      { key: 'GOOGLE_DRIVE_FOLDER_ID', label: 'Existing root folder ID', kind: 'text', hint: 'Optional. Leave empty and the app creates "GCC Talent Data Bank" in the connected account. An existing folder requires connecting with extended access.' },
+      { key: 'GOOGLE_SHARED_DRIVE_ID', label: 'Shared drive ID', kind: 'text', hint: 'Optional (Google Workspace). Store files on a shared drive instead of My Drive.' },
+    ],
+    check: checkDrive,
   },
   {
     id: 'sourcing_feed', name: 'Licensed candidate feed', description: 'Any provider you hold a licence with that implements the feed contract in docs/SOURCING.md. Appears as a source under Scraping.', docs: 'docs/SOURCING.md',

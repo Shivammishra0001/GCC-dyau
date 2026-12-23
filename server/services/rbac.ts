@@ -33,6 +33,10 @@ export const permissions = {
   'sourcing.view': ['super_admin', 'admin', 'recruiter', 'interviewer', 'viewer'],
   'sourcing.manage': ['super_admin', 'admin', 'recruiter'],
   'sourcing.configure': ['super_admin', 'admin'],
+  'talent.view': ['super_admin', 'admin', 'recruiter', 'interviewer', 'viewer'],   // Talent Data Bank: read profiles, inbox, search
+  'talent.manage': ['super_admin', 'admin', 'recruiter'],                           // edit profiles, notes, tags, pools, status, shortlist, link to job, reprocess, imports
+  'talent.configure': ['super_admin', 'admin'],                                     // storage connection, reconciliation, merges
+  'talent.delete': ['super_admin', 'admin'],                                        // authorised deletion of a candidate across DB, storage and indexes
 } as const satisfies Record<string, readonly Role[]>
 export type Permission = keyof typeof permissions
 

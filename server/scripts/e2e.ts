@@ -297,6 +297,70 @@ for (let i = 0; i < 60 && !['cancelled', 'ready_for_review', 'partially_complete
 assert(r2.status === 'cancelled' || r2.status === 'ready_for_review', `second run ended as ${r2.status} (cancelled, or it had already finished its only step)`)
 assert((await api('/api/admin/scraping/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId: job.id, sources: ['bogus'], criteria: crit.criteria }) })).status === 400, 'unknown source rejected')
 
+// ---- Talent Data Bank: website submission → durable record → processing stages → admin inbox → profile → search → lifecycle ----
+let talentCid = ''
+{
+  const tfd = new FormData()
+  for (const [k, v] of Object.entries({ fullName: 'E2E Talent Submitter', email: `talent-${stamp}@example.com`, phone: '+971 50 123 9876', location: 'Dubai, UAE', currentDesignation: 'Payroll Specialist', currentCompany: 'Example Payroll LLC', totalExperienceYears: '6', skills: 'Workday, Payroll, Excel', preferredLocation: 'Dubai', noticePeriod: '30_days', consentPrivacy: 'true', consentFutureRoles: 'true', clientKey: `e2e-${stamp}` })) tfd.set(k, v)
+  assert((await fetch(base + '/api/talent/submissions', { method: 'POST', body: tfd })).status === 400, 'talent submission without a CV is rejected')
+  tfd.set('resume', new Blob([pdf], { type: 'application/pdf' }), 'talent-cv.pdf')
+  r = await fetch(base + '/api/talent/submissions', { method: 'POST', body: tfd })
+  const receipt = await j(r) as { ok: boolean; reference: string; candidateReference: string; kind: string }
+  assert(r.status === 201 && /^GCC-SUB-\d{6}$/.test(receipt.reference) && /^GCC-CAN-\d{6}$/.test(receipt.candidateReference), `talent submission accepted as ${receipt.reference} for ${receipt.candidateReference}`)
+  r = await fetch(base + '/api/talent/submissions', { method: 'POST', body: tfd })
+  assert(r.status === 200 && ((await j(r)) as { reference: string }).reference === receipt.reference, 'replaying the same clientKey returns the same submission (no duplicate record)')
+  const pub = await (await fetch(base + `/api/talent/submissions/${receipt.reference}?email=talent-${stamp}@example.com`)).json() as { steps: { key: string; status: string }[] }
+  assert(Array.isArray(pub.steps) && pub.steps.some((x) => x.key === 'received' && x.status === 'done'), 'candidate can check their submission status with reference + email')
+  assert((await fetch(base + `/api/talent/submissions/${receipt.reference}?email=wrong@example.com`)).status === 404, 'status lookup with the wrong email reveals nothing')
+
+  type SubT = { id: string; reference: string; status: string; candidate_id: string; scan_status: string; storage_status: string; extraction_status: string; ai_status: string; index_status: string }
+  const inbox = await (await api('/api/admin/talent/submissions?page=1')).json() as { items: SubT[] }
+  const sub = inbox.items.find((x) => x.reference === receipt.reference)
+  assert(sub && sub.storage_status === 'stored', 'submission appears in the admin inbox with its CV stored')
+  const appSub = inbox.items.find((x) => x.candidate_id === detail.candidate_id)
+  assert(appSub && (appSub as SubT & { kind: string }).kind === 'application', 'the earlier job application also produced a data-bank submission')
+
+  type ProfileT = { candidate: { id: string; full_name: string; email: string; candidate_status: string; processing_status: string; current_designation: string | null; field_confidence: Record<string, { source: string }>; verified_fields: Record<string, unknown> }; skills: { skill: string; source: string }[]; resumes: { id: string; storage_status: string; version: number }[]; submissions: { reference: string; status: string }[]; events: { stage: string; status: string }[]; notes: { body: string }[]; tags: string[]; statusHistory: { to_status: string }[]; fieldHistory: { field: string; reason: string | null }[]; extraction: { structured_by: string | null } | null }
+  const cid = sub!.candidate_id
+  talentCid = cid
+  let prof = await (await api(`/api/admin/talent/candidates/${cid}`)).json() as ProfileT
+  assert(prof.candidate.current_designation === 'Payroll Specialist' && prof.candidate.field_confidence.current_designation?.source === 'form', 'form fields are on the master record with form provenance')
+  assert(prof.skills.some((x) => x.skill === 'workday' && x.source === 'form'), 'declared skills are normalised and attributed to the form')
+  const procT0 = Date.now()
+  while (!['processed', 'needs_review', 'failed'].includes(prof.submissions.find((x) => x.reference === receipt.reference)?.status ?? '') && Date.now() - procT0 < (aiLive ? 12 * 60_000 : 60_000)) { await sleep(aiLive ? 3000 : 500); prof = (await (await api(`/api/admin/talent/candidates/${cid}`)).json()) as ProfileT }
+  const finalSub = prof.submissions.find((x) => x.reference === receipt.reference)!
+  assert(['processed', 'needs_review'].includes(finalSub.status), `processing pipeline finished (${finalSub.status}) within the time budget`)
+  for (const stage of ['scan', 'text', 'profile', 'index', 'complete']) assert(prof.events.some((e) => e.stage === stage), `processing event recorded for stage "${stage}"`)
+  assert(prof.candidate.current_designation === 'Payroll Specialist', 'AI extraction did not overwrite the candidate-declared designation')
+  if (aiLive) assert(prof.extraction?.structured_by === 'ai' && prof.skills.some((x) => x.source === 'extracted'), 'AI structured the CV and added extracted skills with provenance')
+
+  const found = await (await api('/api/admin/talent/candidates/query', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ skills: ['Workday', 'payroll'], minExperience: 5, location: 'Dubai', noticePeriod: ['30_days'] }) })).json() as { items: { id: string }[]; total: number }
+  assert(found.items.some((x) => x.id === cid), 'server-side filters (skills AND, experience, location, notice period) find the candidate')
+  const kw = await (await api('/api/admin/talent/candidates/query', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ q: 'payroll specialist', sort: 'relevance' }) })).json() as { items: { id: string }[] }
+  assert(kw.items.some((x) => x.id === cid), 'keyword search with relevance ranking finds the candidate')
+  assert((await api('/api/admin/talent/candidates/query', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: ['nonsense'] }) })).status === 400, 'invalid filter values are rejected by the schema')
+
+  r = await api(`/api/admin/talent/candidates/${cid}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ current_designation: 'Senior Payroll Specialist', industries: ['Financial Services'] }) })
+  const upd = await j(r) as { updated: string[]; profile: ProfileT }
+  assert(r.status === 200 && upd.updated.includes('current_designation') && upd.profile.candidate.verified_fields.current_designation && upd.profile.candidate.field_confidence.current_designation.source === 'manual', 'manual edit marks the field verified with manual provenance')
+  assert(upd.profile.fieldHistory.some((h) => h.field === 'current_designation'), 'field change is recorded in the field history')
+  r = await api(`/api/admin/talent/candidates/${cid}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'shortlisted', note: 'Strong payroll background' }) })
+  assert(r.status === 200 && ((await j(r)) as { to: string }).to === 'shortlisted', 'candidate lifecycle status changed by a recruiter')
+  assert((await api(`/api/admin/talent/candidates/${cid}/notes`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body: 'E2E note' }) })).status === 201, 'note added')
+  assert((await api(`/api/admin/talent/candidates/${cid}/tags`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tag: 'E2E Pool Tag' }) })).status === 201, 'tag added')
+  r = await api('/api/admin/talent/pools', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: `E2E Pool ${stamp}` }) })
+  const pool = await j(r) as { id: string }
+  assert(r.status === 201 && (await api(`/api/admin/talent/pools/${pool.id}/members`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ candidateId: cid, member: true }) })).status === 204, 'talent pool created and candidate added')
+  prof = (await (await api(`/api/admin/talent/candidates/${cid}`)).json()) as ProfileT
+  assert(prof.candidate.candidate_status === 'shortlisted' && prof.statusHistory[0].to_status === 'shortlisted' && prof.notes.some((n) => n.body === 'E2E note') && prof.tags.includes('e2e pool tag'), 'profile reflects status history, note and normalised tag')
+  const byPool = await (await api('/api/admin/talent/candidates/query', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ poolId: pool.id, tags: ['e2e pool tag'], status: ['shortlisted'] }) })).json() as { items: { id: string }[] }
+  assert(byPool.items.some((x) => x.id === cid), 'pool, tag and status filters combine')
+  const tov = await (await api('/api/admin/talent/overview')).json() as { totals: { active: number }; byStatus: Record<string, number>; capabilities: { worker: boolean } }
+  assert(tov.totals.active >= 2 && (tov.byStatus.shortlisted ?? 0) >= 1 && typeof tov.capabilities.worker === 'boolean', 'talent overview metrics come from the database with live capability flags')
+  const txt = await (await api(`/api/admin/talent/candidates/${cid}/text`)).json() as { raw_text: string }
+  assert(txt.raw_text.length > 50, 'extracted CV text is available to authorised staff')
+}
+
 // ---- Integrations: dashboard-managed settings → validated → applied live (no restart) → checked → audited → reset ----
 type CatT = { mode: string; dedicatedKey: boolean; integrations: { id: string; status: string; detail: string | null; checks: { name: string; ok: boolean }[]; fields: { key: string; kind: string; source: string; set: boolean; value: string | null }[]; lastChangedBy: string | null }[] }
 const cat0 = (await (await api('/api/admin/integrations')).json() as { settings: CatT }).settings
@@ -345,6 +409,7 @@ assert((await upload('E2E-viewer.pdf', jdPdf)).status === 403, 'viewer cannot up
 assert((await api('/api/admin/integrations')).status === 200 && (await api('/api/admin/integrations/sourcing_feed', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: { SOURCING_FEED_NAME: 'x' } }) })).status === 403 && (await api('/api/admin/integrations/sync', { method: 'POST' })).status === 403, 'viewer can read integration status but cannot change or sync settings')
 assert((await api('/api/admin/scraping/overview')).status === 200 && (await api('/api/admin/scraping/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId: job.id, sources: ['talent_db'], criteria: crit.criteria }) })).status === 403 && (await api(`/api/admin/scraping/matches/${mine!.id}/shortlist`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status === 403, 'viewer can read sourcing but cannot start runs or shortlist')
 assert((await api(`/api/admin/jobs/${jdJobId}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'published' }) })).status === 403, 'viewer cannot publish jobs')
+assert((await api(`/api/admin/talent/candidates/${talentCid}`)).status === 200 && (await api(`/api/admin/talent/candidates/${talentCid}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'hired' }) })).status === 403 && (await api(`/api/admin/talent/candidates/${talentCid}/text`)).status === 403, 'viewer can read a talent profile but cannot change its status or read CV text')
 await api('/api/admin/auth/logout', { method: 'POST' })
 cookie = adminCookie
 await api(`/api/admin/team/${member.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ is_active: false }) })

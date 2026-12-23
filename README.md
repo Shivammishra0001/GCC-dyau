@@ -20,8 +20,11 @@ pnpm db:purge-test    # remove test-suite records (--all: every operational reco
 pnpm lint             # oxlint
 ```
 
+## Talent Data Bank (23 Dec 2026)
+Candidate-facing **Submit Your CV** portal (`/submit-resume`), durable submissions with per-stage statuses, Google Drive storage provider with admin connect/health/reconcile, local-AI structured extraction (Ollama) with provenance and evidence, central candidate database (versions, skills, experience, education, certifications, notes, tags, pools, duplicates with merge/undo, lifecycle, consent/retention), admin module (overview + live inbox, server-side and natural-language search, profile, match-to-job with explainable dimensions, bulk import from files/CSV/Drive, audited deletion). Full reference: `docs/TALENT_DATA_BANK.md`.
+
 ## Environment (`.env`, see `.env.example`)
-`DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_ORIGIN`, `RESUME_STORAGE_PROVIDER` (`local`|`db`|`s3`), `JD_MAX_MB` (uploaded job descriptions, default 10), optional email provider, `ADMIN_EMAIL`/`ADMIN_PASSWORD` for provisioning, and the optional automation keys `ANTHROPIC_API_KEY` or `AI_BASE_URL`/`AI_MODEL` (Ollama, Hugging Face — see `docs/AI_MODELS.md`), `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `QUEUE_WORKER`. Nothing secret is prefixed `VITE_`; the SPA talks to its own `/api`. All integration variables can also be managed from Admin → Integrations (encrypted in the database, applied without a restart, `INTEGRATION_SETTINGS=env` to lock — `docs/INTEGRATIONS.md`). See `docs/DEPLOYMENT.md` and `docs/RECRUITMENT_AUTOMATION.md`.
+`DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_ORIGIN`, `RESUME_STORAGE_PROVIDER` (`local`|`db`|`s3`|`google_drive`), `JD_MAX_MB` (uploaded job descriptions, default 10), optional email provider, `ADMIN_EMAIL`/`ADMIN_PASSWORD` for provisioning, and the optional automation keys `ANTHROPIC_API_KEY` or `AI_BASE_URL`/`AI_MODEL` (Ollama, Hugging Face — see `docs/AI_MODELS.md`), `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `QUEUE_WORKER`. Nothing secret is prefixed `VITE_`; the SPA talks to its own `/api`. All integration variables can also be managed from Admin → Integrations (encrypted in the database, applied without a restart, `INTEGRATION_SETTINGS=env` to lock — `docs/INTEGRATIONS.md`). See `docs/DEPLOYMENT.md` and `docs/RECRUITMENT_AUTOMATION.md`.
 
 ## Structure
 ```
@@ -36,7 +39,7 @@ src/admin          admin portal: AdminApp (routes), auth (session), api (typed c
 src/hooks lib styles types
 server/            Express API: config, db (pool, migrations), middleware, services, routes, storage, scripts, tests
 public/assets      hero/ sections/ services/ expertise/ pages/ graphics/
-docs/              SITEMAP · CONTENT_SOURCE_MAP (originality) · BUSINESS_INFORMATION_REQUIRED · DESIGN_SYSTEM · MOTION_GUIDE · ASSET_INVENTORY · QA_REPORT
+docs/              SITEMAP · CONTENT_SOURCE_MAP (originality) · BUSINESS_INFORMATION_REQUIRED · DESIGN_SYSTEM · MOTION_GUIDE · ASSET_INVENTORY · QA_REPORT · TALENT_DATA_BANK
 reference/         source PDFs and extracted text (structure reference only; not shipped)
 ```
 

@@ -3,6 +3,7 @@ import type { NavLinkItem } from '../types/content'
 /** Header navigation — only routes that have real content. */
 export const primaryNav: NavLinkItem[] = [
   { label: 'Find a Job', to: '/find-a-job' },
+  { label: 'Submit Your CV', to: '/submit-resume' },
   {
     label: 'Talent Solutions',
     to: '/talent-solutions',
@@ -66,6 +67,7 @@ export const footerColumns: { heading: string; links: NavLinkItem[] }[] = [
     links: [
       { label: 'About Us', to: '/about-us' },
       { label: 'Find a Job', to: '/find-a-job' },
+      { label: 'Submit Your CV', to: '/submit-resume' },
       { label: 'Hire Talent', to: '/hire-talent' },
       { label: 'Insights', to: '/insights' },
       { label: 'Contact Us', to: '/contact-us' },

@@ -81,6 +81,14 @@ export function JobSearch() {
     document.getElementById('job-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
   const clear = () => { setDraft({ location: '', category: '', q: '' }); setParams(new URLSearchParams()) }
+  /** Category strip: applies immediately (no Search click), keeps keyword/location, resets to page 1 and syncs the dropdown. */
+  const pickCategory = (c: string) => {
+    const next = new URLSearchParams(params)
+    if (c) next.set('category', c); else next.delete('category')
+    next.delete('page')
+    setDraft((d) => ({ ...d, category: c }))
+    setParams(next)
+  }
 
   const filtered = Boolean(q || location || category)
   const total = data?.total ?? 0
@@ -88,6 +96,8 @@ export function JobSearch() {
   const items = data?.items ?? []
   const countries = data?.facets.countries ?? []
   const categories = data?.facets.categories ?? []
+  const categoryCounts = data?.facets.categoryCounts ?? []
+  const liveTotal = categoryCounts.reduce((n, c) => n + c.count, 0) + (data && !filtered ? Math.max(0, total - categoryCounts.reduce((n, c) => n + c.count, 0)) : 0)
 
   // no live roles at all (not just no matches): the registration call to action
   if (data && !filtered && total === 0) {
@@ -128,6 +138,19 @@ export function JobSearch() {
           {jobsPage.filters.search}
         </Button>
       </form>
+
+      {categoryCounts.length > 0 && (
+        <nav aria-label="Job categories" className="mt-4 flex flex-wrap gap-2">
+          <button type="button" onClick={() => pickCategory('')} aria-pressed={!category} className={cn('inline-flex min-h-10 items-center gap-1.5 rounded-full border px-4 text-sm font-semibold transition-colors', !category ? 'border-ink bg-ink text-white' : 'border-line bg-white text-ink hover:border-ink')}>
+            All categories{liveTotal > 0 && <span className={cn('text-xs', !category ? 'text-white/70' : 'text-stone')}>{liveTotal}</span>}
+          </button>
+          {categoryCounts.map((c) => (
+            <button key={c.category} type="button" onClick={() => pickCategory(c.category)} aria-pressed={category === c.category} className={cn('inline-flex min-h-10 items-center gap-1.5 rounded-full border px-4 text-sm font-semibold transition-colors', category === c.category ? 'border-ink bg-ink text-white' : 'border-line bg-white text-ink hover:border-ink')}>
+              {c.category}<span className={cn('text-xs', category === c.category ? 'text-white/70' : 'text-stone')}>{c.count}</span>
+            </button>
+          ))}
+        </nav>
+      )}
 
       <div id="job-results" className="scroll-mt-28" aria-busy={loading}>
         <p className="mt-6 text-sm text-stone" aria-live="polite">

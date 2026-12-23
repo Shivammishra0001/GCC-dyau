@@ -1,4 +1,4 @@
-import { adminApi, ApiError } from '../lib/api'
+import { adminApi, api, ApiError } from '../lib/api'
 
 export type AdminUser = { id: string; email: string; name: string; role: Role; last_login_at: string | null }
 export type JobStatus = 'draft' | 'published' | 'paused' | 'closed' | 'archived'
@@ -85,6 +85,71 @@ export type CheckItem = { name: string; ok: boolean; detail: string }
 export type CheckResult = { status: IntegrationStatus; detail: string; checks: CheckItem[] }
 export type IntegrationView = { id: string; name: string; description: string; docs: string; fields: IntegrationField[]; status: IntegrationStatus; detail: string | null; checks: CheckItem[]; checkedAt: string | null; lastChangedAt: string | null; lastChangedBy: string | null }
 export type IntegrationCatalog = { mode: 'db' | 'env'; dedicatedKey: boolean; integrations: IntegrationView[] }
+// ---- Talent Data Bank ----
+export const candidateStatuses = ['new', 'under_review', 'contacted', 'shortlisted', 'submitted_to_client', 'interview_scheduled', 'interview_completed', 'offer', 'hired', 'rejected', 'on_hold', 'archived'] as const
+export type CandidateStatus = (typeof candidateStatuses)[number]
+export const candidateStatusLabels: Record<CandidateStatus, string> = { new: 'New', under_review: 'Under review', contacted: 'Contacted', shortlisted: 'Shortlisted', submitted_to_client: 'Submitted to client', interview_scheduled: 'Interview scheduled', interview_completed: 'Interview completed', offer: 'Offer', hired: 'Hired', rejected: 'Rejected', on_hold: 'On hold', archived: 'Archived' }
+export type TalentFilters = {
+  q?: string; skills?: string[]; anySkills?: string[]; minExperience?: number; maxExperience?: number; location?: string; country?: string; designation?: string; company?: string; industry?: string; education?: string; certification?: string
+  status?: CandidateStatus[]; processingStatus?: string; noticePeriod?: string[]; tags?: string[]; poolId?: string; assignedTo?: string; source?: string; hasResume?: boolean; needsReview?: boolean; updatedSince?: string; includeArchived?: boolean
+  sort?: 'updated' | 'created' | 'experience' | 'name' | 'relevance'; page?: number; limit?: number
+}
+export type TalentCandidateRow = {
+  id: string; reference: string | null; full_name: string; email: string; phone: string | null; current_designation: string | null; current_company: string | null; total_experience_years: string | null; location: string | null; city: string | null; country: string | null; preferred_location: string | null; notice_period: string | null
+  candidate_status: CandidateStatus; processing_status: string; source: string | null; assigned_recruiter_id: string | null; recruiter_name: string | null; created_at: string; updated_at: string; last_processed_at: string | null
+  resume_id: string | null; resume_storage_status: string | null; top_skills: string[] | null; skill_count: number; tags: string[] | null; application_count: number; has_duplicates: boolean
+}
+export type TalentSubmission = {
+  id: string; reference: string; kind: string; source: string; status: string; scan_status: string; storage_status: string; extraction_status: string; ai_status: string; index_status: string; error: string | null; created_at: string; processed_at: string | null; answers: Record<string, unknown>
+  candidate_id: string; candidate_reference: string | null; full_name: string; email: string; current_designation: string | null; total_experience_years: string | null; location: string | null; processing_status: string; job_title: string | null; resume_id: string | null; resume_storage_status: string | null
+}
+export type TalentOverview = {
+  totals: Record<string, number>; byStatus: Record<string, number>; storage: Record<string, number>; submissions: Record<string, number>; duplicatesPending: number
+  topSkills: { skill: string; count: number }[]; topLocations: { location: string; count: number }[]
+  capabilities: { ai: { configured: boolean; label?: string; model?: string }; ocr: { configured: boolean; model: string | null }; scanner: { configured: boolean }; embeddings: { configured: boolean; model: string | null }; storage: { provider: string; drive: { status: string; account: string | null } | null }; worker: boolean }
+}
+export type TalentFilterOptions = { noticePeriods: string[]; countries: string[]; tags: { tag: string; count: number }[]; pools: { id: string; name: string }[]; recruiters: { id: string; name: string }[]; sources: string[]; statuses: readonly CandidateStatus[] }
+export type TalentProfile = {
+  candidate: Record<string, unknown> & { id: string; reference: string | null; full_name: string; email: string; phone: string | null; headline: string | null; location: string | null; city: string | null; country: string | null; current_designation: string | null; current_company: string | null; total_experience_years: string | null; preferred_location: string | null; notice_period: string | null; professional_summary: string | null; industries: string[]; languages: string[]; linkedin: string | null; source: string | null; candidate_status: CandidateStatus; processing_status: string; assigned_recruiter_id: string | null; recruiter_name: string | null; verified_fields: Record<string, { by: string; at: string }>; field_confidence: Record<string, { level: string; source: string }>; consent: Record<string, unknown>; retention_until: string | null; created_at: string; updated_at: string; last_processed_at: string | null; merged_into: string | null; merged_into_name: string | null }
+  skills: { skill: string; original: string; kind: string; source: string; confidence: string | null }[]
+  experience: { id: string; position: number; title: string | null; company: string | null; location: string | null; industry: string | null; start_date: string | null; end_date: string | null; is_current: boolean; summary: string | null; evidence: string | null; source: string }[]
+  education: { id: string; institution: string | null; degree: string | null; field: string | null; year_start: number | null; year_end: number | null; source: string }[]
+  certifications: { id: string; name: string; issuer: string | null; year: number | null; source: string }[]
+  notes: { id: string; body: string; created_at: string; author: string | null }[]
+  tags: string[]
+  pools: { id: string; name: string }[]
+  resumes: { id: string; version: number; is_current: boolean; original_filename: string; generated_filename: string | null; mime_type: string; size_bytes: number; sha256: string; storage_provider: string; storage_status: string; storage_error: string | null; external_file_id: string | null; external_parent_id: string | null; text_status: string; page_count: number | null; uploaded_at: string; stored_at: string | null; last_verified_at: string | null; application_id: string | null }[]
+  submissions: (Omit<TalentSubmission, 'candidate_id' | 'candidate_reference' | 'full_name' | 'email' | 'current_designation' | 'total_experience_years' | 'location' | 'processing_status' | 'resume_storage_status'> & { consent: Record<string, unknown> })[]
+  events: { id: number; submission_id: string | null; resume_id: string | null; stage: string; status: string; detail: string | null; model: string | null; version: string | null; duration_ms: number | null; created_at: string }[]
+  statusHistory: { id: number; from_status: string | null; to_status: string; note: string | null; created_at: string; changed_by: string | null }[]
+  fieldHistory: { id: number; field: string; old_value: unknown; new_value: unknown; reason: string | null; created_at: string; changed_by: string | null }[]
+  duplicates: { id: string; reasons: string[]; status: string; created_at: string; other_id: string; other_name: string; other_email: string; other_reference: string | null }[]
+  extraction: { resume_id: string; status: string; extractor: string; structured_by: string | null; model: string | null; extraction_version: string | null; ocr_used: boolean; confidence: Record<string, string> | null; evidence: Record<string, string | null> | null; updated_at: string; text_length: number } | null
+  applications: { id: string; status: string; ai_status: string; ai_score: string | null; submitted_at: string; job_title: string; job_id: string }[]
+  embedding: { model: string; created_at: string } | null
+}
+export type NlSearchResult = { filters: TalentFilters; source: 'ai' | 'heuristic'; model: string | null; notes: string[]; original: string; semantic: { candidate_id: string; score: number; cosine: number }[] }
+export type MatchEvidence = { requirement: string; status: 'matched' | 'partial' | 'missing' | 'unverified'; evidence: string | null }
+export type MatchDimension = { key: string; label: string; score: number; weight: number; evidence: MatchEvidence[]; available: boolean }
+export type CandidateMatch = { candidate: { id: string; reference: string | null; full_name: string; email: string; current_designation: string | null; current_company: string | null; total_experience_years: string | null; location: string | null; country: string | null; candidate_status: CandidateStatus; notice_period: string | null; top_skills: string[] }; overall: number; dimensions: MatchDimension[]; applied: { id: string; status: string } | null; resume_id: string | null }
+export type JobMatchResult = { job: { id: string; title: string; slug: string; status: string; location: string }; requirements: { mandatorySkills: string[]; preferredSkills: string[]; minExperienceYears: number | null; competencies: string[]; domain: string[] }; scanned: number; semantic: boolean; matches: CandidateMatch[] }
+export type CandidateJobMatch = { job: { id: string; title: string; slug: string; status: string; location: string }; overall: number; dimensions: MatchDimension[]; applied: { id: string; status: string } | null }
+export type DuplicateSide = { id: string; reference: string | null; full_name: string; email: string; phone: string | null; current_designation: string | null; location: string | null; created_at: string; merged_into: string | null; resumes: number; applications: number }
+export type DuplicatePair = { id: string; reasons: string[]; status: 'pending' | 'merged' | 'dismissed'; created_at: string; resolved_at: string | null; resolved_by: string | null; a: DuplicateSide; b: DuplicateSide }
+export type MergeRecord = { id: string; primary_id: string; merged_id: string; created_at: string; undone_at: string | null; merged_by: string | null; primary_name: string; primary_reference: string | null; merged_name: string | null; merged_reference: string | null }
+export type ImportBatch = { id: string; kind: 'local_files' | 'drive_folder' | 'csv'; name: string; status: 'queued' | 'running' | 'completed' | 'cancelled' | 'failed'; total: number; processed: number; succeeded: number; duplicates: number; failed: number; options: { consentBasis?: string; source?: string; tags?: string[]; folderId?: string }; created_by: string | null; created_by_name: string | null; created_at: string; updated_at: string; finished_at: string | null }
+export type ImportItem = { id: string; filename: string; external_file_id: string | null; metadata: Record<string, string>; size_bytes: number | null; status: 'queued' | 'processing' | 'succeeded' | 'duplicate' | 'failed' | 'cancelled'; error: string | null; candidate_id: string | null; resume_id: string | null; submission_id: string | null; created_at: string; updated_at: string; full_name: string | null; candidate_reference: string | null }
+export type ImportOptionsInput = { name?: string; consentBasis: string; source?: string; tags?: string[]; poolId?: string; onExactDuplicate?: 'skip' | 'record' }
+export type TalentManualUpdate = Partial<{ full_name: string; email: string; phone: string | null; headline: string | null; location: string | null; city: string | null; country: string | null; current_designation: string | null; current_company: string | null; total_experience_years: number | null; preferred_location: string | null; notice_period: string | null; professional_summary: string | null; linkedin: string | null; industries: string[]; languages: string[]; assigned_recruiter_id: string | null }>
+
+export type DriveStatus = {
+  configured: boolean
+  redirectUri: string
+  rootUrl: string | null
+  connection: null | { status: 'connected' | 'disconnected' | 'error' | 'revoked'; account_email: string | null; scopes: string[]; extended: boolean; root_folder_id: string | null; folders: Record<string, string>; shared_drive_id: string | null; usage: { limit: string | null; usage: string | null; usageInDrive: string | null; at: string } | null; last_upload_at: string | null; last_health_at: string | null; last_error: string | null; last_error_at: string | null; connected_by_email: string | null; updated_at: string }
+  counts: { total: number; stored_in_drive: number; staged: number; uploading: number; upload_failed: number; missing: number }
+  lastSync: null | { status: string; checked: number; missing: number; orphans: number; repaired: number; started_at: string; finished_at: string | null; details: Record<string, unknown> }
+}
 export type Integrations = { settings: IntegrationCatalog; google: { configured: boolean; redirectUri: string; connection: { account_email: string | null; timezone: string; working_hours: { days: number[]; start: string; end: string }; status: string; last_error: string | null } | null }; ai: { configured: boolean; provider: 'anthropic' | 'ollama' | 'openai_compatible' | 'none'; label: string; model: string | null; baseUrl: string | null; mode: string; setting: string; embedModel: string | null; embeddings: boolean; lightModel: string | null; lightModelEnabled: boolean }; email: { provider: string; from: string | null }; storage: { provider: string } }
 export type Overview = { stats: Record<string, number>; automation: { autoScreening: boolean }; ai: { configured: boolean; model: string; provider: string }; google: { configured: boolean }; email: { provider: string }; role: Role }
 export type Report = { days: number; perJob: { id: string; title: string; status: string; applications: number; shortlisted: number; hired: number; avg_score: string | null }[]; timeToReview: { avg_hours: string | null; median_hours: string | null; decided: number }; conversion: { applications: number; shortlisted: number; interviewed: number; hired: number }; timeToHire: { avg_days: string | null; hires: number }; pipeline: { status: AppStatus; count: number }[]; workload: { id: string; name: string; role: Role; open_applications: number; awaiting_review: number; upcoming_interviews: number }[]; interviews: { scheduled: number; completed: number; cancelled: number; no_show: number }; aiStatus: { ai_status: AiStatus; count: number }[] }
@@ -229,6 +294,42 @@ export const admin = {
   testIntegration: (id: string) => adminApi.post<CheckResult>(`/integrations/${id}/test`),
   syncIntegrations: () => adminApi.post<{ results: Record<string, CheckResult>; catalog: IntegrationCatalog }>('/integrations/sync'),
   testEmail: () => adminApi.post<{ ok: true; to: string; id: string | null }>('/integrations/email/test-send'),
+  // Talent Data Bank
+  talentOverview: () => adminApi.get<TalentOverview>('/talent/overview'),
+  talentFilterOptions: () => adminApi.get<TalentFilterOptions>('/talent/filters'),
+  talentSubmissions: (f: { page?: number; status?: string; kind?: string; limit?: number }) => adminApi.get<Paged<TalentSubmission>>(`/talent/submissions${qs({ limit: 25, ...f })}`),
+  talentCandidates: (filters: TalentFilters) => adminApi.post<{ items: TalentCandidateRow[]; total: number; page: number; limit: number }>('/talent/candidates/query', filters),
+  talentCandidate: (id: string) => adminApi.get<TalentProfile>(`/talent/candidates/${id}`),
+  talentCandidateText: (id: string, resumeId?: string) => adminApi.get<{ raw_text: string; resume_id: string }>(`/talent/candidates/${id}/text${qs({ resumeId })}`),
+  talentUpdateCandidate: (id: string, patch: TalentManualUpdate) => adminApi.put<{ updated: string[]; profile: TalentProfile }>(`/talent/candidates/${id}`, patch),
+  talentUnverify: (id: string, field: string) => adminApi.post<void>(`/talent/candidates/${id}/unverify`, { field }),
+  talentSetStatus: (id: string, status: CandidateStatus, note?: string) => adminApi.post<{ from: CandidateStatus; to: CandidateStatus }>(`/talent/candidates/${id}/status`, { status, note }),
+  talentAddNote: (id: string, body: string) => adminApi.post<{ id: string; created_at: string }>(`/talent/candidates/${id}/notes`, { body }),
+  talentTag: (id: string, tag: string, remove = false) => adminApi.post<{ tag: string } | void>(`/talent/candidates/${id}/tags`, { tag, remove }),
+  talentReprocess: (id: string) => adminApi.post<{ submissionId: string; jobId: number }>(`/talent/candidates/${id}/reprocess`),
+  talentTranslate: (text: string, semantic = true) => adminApi.post<NlSearchResult>('/talent/search/translate', { text, semantic }),
+  talentJobMatches: (jobId: string, filters?: Partial<TalentFilters>, limit?: number) => adminApi.post<JobMatchResult>(`/talent/jobs/${jobId}/matches`, { filters, limit }),
+  talentCandidateJobMatches: (id: string) => adminApi.get<CandidateJobMatch[]>(`/talent/candidates/${id}/job-matches`),
+  talentDuplicates: (f: { page?: number; status?: string }) => adminApi.get<Paged<DuplicatePair> & { merges: MergeRecord[] }>(`/talent/duplicates${qs({ limit: 25, ...f })}`),
+  talentDismissDuplicate: (id: string) => adminApi.post<void>(`/talent/duplicates/${id}/dismiss`),
+  talentMerge: (primaryId: string, duplicateId: string) => adminApi.post<{ mergeId: string }>('/talent/merge', { primaryId, duplicateId }),
+  talentUndoMerge: (id: string) => adminApi.post<{ primaryId: string; mergedId: string }>(`/talent/merges/${id}/undo`),
+  talentImports: () => adminApi.get<{ items: ImportBatch[] }>('/talent/imports'),
+  talentImport: (id: string) => adminApi.get<ImportBatch & { items: ImportItem[] }>(`/talent/imports/${id}`),
+  talentImportLocal: (fd: FormData) => api<{ id: string }>('/api/admin/talent/imports/local', { method: 'POST', form: fd }),
+  talentImportDrive: (body: ImportOptionsInput & { folderId: string }) => adminApi.post<{ id: string }>('/talent/imports/drive', body),
+  talentCancelImport: (id: string) => adminApi.post<void>(`/talent/imports/${id}/cancel`),
+  talentDeleteCandidate: (id: string, reason: string) => adminApi.post<{ jobId: number | null; reference: string | null }>(`/talent/candidates/${id}/delete`, { reason }),
+  talentPools: () => adminApi.get<{ id: string; name: string; description: string | null; created_at: string; members: number }[]>('/talent/pools'),
+  talentCreatePool: (name: string, description?: string) => adminApi.post<{ id: string }>('/talent/pools', { name, description }),
+  talentPoolMembership: (poolId: string, candidateId: string, member: boolean) => adminApi.post<void>(`/talent/pools/${poolId}/members`, { candidateId, member }),
+  // Talent Data Bank: organisation Google Drive connection
+  driveStatus: () => adminApi.get<DriveStatus>('/integrations/drive'),
+  driveConnectUrl: (extended: boolean) => adminApi.get<{ url: string }>(`/integrations/drive/connect?extended=${extended ? 1 : 0}`),
+  driveHealth: () => adminApi.post<{ ok: boolean; error?: string; revoked?: boolean; status: DriveStatus }>('/integrations/drive/health'),
+  driveRetryUploads: () => adminApi.post<{ queued: number }>('/integrations/drive/retry-uploads'),
+  driveReconcile: () => adminApi.post<{ jobId: number }>('/integrations/drive/reconcile'),
+  driveDisconnect: () => adminApi.post<void>('/integrations/drive/disconnect'),
   automation: () => adminApi.get<{ settings: AutomationSettings; queue: Record<string, number>; workerEnabled: boolean }>('/automation'),
   saveAutomation: (s: AutomationSettings) => adminApi.put<AutomationSettings>('/automation', s),
   queueJobs: (f: { page?: number; status?: string; type?: string }) => adminApi.get<Paged<QueueJob>>(`/automation/jobs${qs({ limit: 50, ...f })}`),

@@ -47,6 +47,35 @@ export async function submitApplication(jobId: string, data: FormData): Promise<
   }
 }
 
+export type ResumeReceipt = { reference: string; candidateReference: string | null; kind: 'resume' | 'update' }
+/** Talent Data Bank intake. Success only after the server has committed candidate + CV + submission; processing continues in the background. */
+export async function submitResume(data: FormData): Promise<SubmitResult & { receipt?: ResumeReceipt }> {
+  try {
+    const r = await api<{ ok: true } & ResumeReceipt>('/api/talent/submissions', { form: data })
+    return { ok: true, id: r.reference, receipt: { reference: r.reference, candidateReference: r.candidateReference, kind: r.kind } }
+  } catch (e) {
+    return toResult(e)
+  }
+}
+
+export type UpdateLinkInfo = { fullName: string; email: string; reference: string | null; currentDesignation: string | null }
+export async function describeUpdateLink(token: string): Promise<UpdateLinkInfo | null> {
+  try {
+    return await api<UpdateLinkInfo>(`/api/talent/update-link/${encodeURIComponent(token)}`)
+  } catch {
+    return null
+  }
+}
+
+export type SubmissionStatus = { reference: string; candidateReference: string | null; receivedAt: string; kind: string; summary: string; steps: { key: string; label: string; done: boolean; pending?: boolean }[] }
+export async function fetchSubmissionStatus(reference: string, email: string): Promise<SubmissionStatus | { error: string }> {
+  try {
+    return await api<SubmissionStatus>(`/api/talent/submissions/${encodeURIComponent(reference.trim())}?email=${encodeURIComponent(email.trim())}`)
+  } catch (e) {
+    return { error: e instanceof ApiError ? e.message : 'Could not check the status right now.' }
+  }
+}
+
 export async function subscribeNewsletter(email: string): Promise<SubmitResult> {
   try {
     await api('/api/newsletter', { body: { email } })

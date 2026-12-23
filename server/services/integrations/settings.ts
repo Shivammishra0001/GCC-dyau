@@ -70,7 +70,8 @@ export type IntegrationView = {
 export type SettingsMode = 'db' | 'env'
 type Host = { config: Config; db: Queryable; storage: ResumeStorage }
 
-const STORAGE_KEYS = ['RESUME_STORAGE_PROVIDER', 'RESUME_STORAGE_DIR', 'RESUME_STORAGE_BUCKET', 'RESUME_STORAGE_REGION', 'RESUME_STORAGE_ENDPOINT', 'RESUME_STORAGE_ACCESS_KEY', 'RESUME_STORAGE_SECRET_KEY']
+// any of these changing rebuilds the storage object (Google Drive storage also depends on the OAuth client and folder settings)
+const STORAGE_KEYS = ['RESUME_STORAGE_PROVIDER', 'RESUME_STORAGE_DIR', 'RESUME_STORAGE_BUCKET', 'RESUME_STORAGE_REGION', 'RESUME_STORAGE_ENDPOINT', 'RESUME_STORAGE_ACCESS_KEY', 'RESUME_STORAGE_SECRET_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_DRIVE_FOLDER_ID', 'GOOGLE_SHARED_DRIVE_ID']
 
 export class SettingsManager {
   readonly mode: SettingsMode

@@ -13,9 +13,9 @@ const schema = z.object({
   SESSION_TTL_HOURS: z.coerce.number().positive().default(12),
   PUBLIC_ORIGIN: z.string().url().optional(),
   TRUST_PROXY: z.enum(['true', 'false']).default('false'),
-  RESUME_STORAGE_PROVIDER: z.enum(['local', 'db', 's3']).default('local'),
+  RESUME_STORAGE_PROVIDER: z.enum(['local', 'db', 's3', 'google_drive']).default('local'), // google_drive: staged in PostgreSQL, then moved to the connected Drive
   RESUME_STORAGE_DIR: z.string().default('storage/resumes'),
-  RESUME_MAX_MB: z.coerce.number().positive().max(10).default(5),
+  RESUME_MAX_MB: z.coerce.number().positive().max(10).default(10),
   JD_MAX_MB: z.coerce.number().positive().max(25).default(10),       // uploaded job descriptions (PDF/DOCX) for AI extraction
   RESUME_STORAGE_BUCKET: z.string().optional(),
   RESUME_STORAGE_REGION: z.string().optional(),
@@ -51,6 +51,13 @@ const schema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GOOGLE_REDIRECT_URI: z.string().url().optional(),
   TOKEN_ENCRYPTION_KEY: z.string().optional(),
+  // --- Talent Data Bank ---
+  GOOGLE_DRIVE_FOLDER_ID: z.string().optional(),   // optional pre-created root folder; otherwise "GCC Talent Data Bank" is created on connect
+  GOOGLE_SHARED_DRIVE_ID: z.string().optional(),   // Google Workspace shared drive to use instead of My Drive
+  CLAMAV_HOST: z.string().optional(),              // clamd host for INSTREAM scanning; unset → scans are recorded as skipped
+  CLAMAV_PORT: z.coerce.number().int().positive().default(3310),
+  RESUME_RETENTION_DAYS: z.coerce.number().int().min(30).max(3650).default(730), // default retention for talent-bank profiles (consent-based)
+  AI_VISION_MODEL: z.string().optional(),          // local vision model for OCR of scanned resumes (e.g. qwen3-vl:4b); unset → scanned PDFs are flagged needs_ocr
   COMPANY_NAME: z.string().default('Dyau'),
   // db: administrators manage integration settings in the dashboard (stored encrypted; dashboard > environment). env: environment only, dashboard read-only.
   INTEGRATION_SETTINGS: z.enum(['db', 'env']).default('db'),
@@ -68,7 +75,7 @@ export function normaliseEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   e.AI_MODEL = pick('AI_MODEL', 'OLLAMA_CHAT_MODEL')
   e.AI_EMBED_MODEL = pick('AI_EMBED_MODEL', 'OLLAMA_EMBED_MODEL')
   e.AI_LIGHT_MODEL = pick('AI_LIGHT_MODEL', 'OLLAMA_LIGHT_MODEL')
-  for (const k of ['AI_API_KEY', 'ANTHROPIC_API_KEY', 'PUBLIC_ORIGIN', 'GOOGLE_REDIRECT_URI', 'EMAIL_FROM', 'ADMIN_NOTIFY_EMAIL', 'SOURCING_FEED_URL', 'SOURCING_FEED_TOKEN', 'SOURCING_FEED_NAME', 'LINKEDIN_TALENT_CLIENT_ID', 'LINKEDIN_TALENT_CLIENT_SECRET', 'NAUKRI_API_KEY']) if (e[k] !== undefined && !e[k]!.trim()) delete e[k]
+  for (const k of ['AI_API_KEY', 'ANTHROPIC_API_KEY', 'PUBLIC_ORIGIN', 'GOOGLE_REDIRECT_URI', 'EMAIL_FROM', 'ADMIN_NOTIFY_EMAIL', 'SOURCING_FEED_URL', 'SOURCING_FEED_TOKEN', 'SOURCING_FEED_NAME', 'LINKEDIN_TALENT_CLIENT_ID', 'LINKEDIN_TALENT_CLIENT_SECRET', 'NAUKRI_API_KEY', 'GOOGLE_DRIVE_FOLDER_ID', 'GOOGLE_SHARED_DRIVE_ID', 'CLAMAV_HOST', 'AI_VISION_MODEL']) if (e[k] !== undefined && !e[k]!.trim()) delete e[k]
   return e
 }
 

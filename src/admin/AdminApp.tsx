@@ -21,6 +21,12 @@ import { ReportsPage } from './pages/ReportsPage'
 import { IntegrationsPage } from './pages/IntegrationsPage'
 import { CommunicationsPage } from './pages/CommunicationsPage'
 import { ScrapingPage } from './pages/ScrapingPage'
+import { TalentOverviewPage } from './pages/talent/TalentOverviewPage'
+import { TalentCandidatesPage } from './pages/talent/TalentCandidatesPage'
+import { TalentCandidateDetailPage } from './pages/talent/TalentCandidateDetailPage'
+import { TalentMatchPage } from './pages/talent/TalentMatchPage'
+import { TalentDuplicatesPage } from './pages/talent/TalentDuplicatesPage'
+import { TalentImportsPage } from './pages/talent/TalentImportsPage'
 
 /** Admin portal — mounted at /admin/* and code-split from the public site. */
 export default function AdminApp() {
@@ -41,6 +47,13 @@ export default function AdminApp() {
           <Route path="integrations" element={<IntegrationsPage />} />
           <Route path="communications" element={<CommunicationsPage />} />
           <Route path="scraping" element={<ScrapingPage />} />
+          <Route path="talent" element={<TalentOverviewPage />} />
+          <Route path="talent/candidates" element={<TalentCandidatesPage />} />
+          <Route path="talent/candidates/:id" element={<TalentCandidateDetailPage />} />
+          <Route path="talent/match" element={<TalentMatchPage />} />
+          <Route path="talent/duplicates" element={<TalentDuplicatesPage />} />
+          <Route path="talent/imports" element={<TalentImportsPage />} />
+          <Route path="talent/imports/:id" element={<TalentImportsPage />} />
           <Route path="jobs" element={<JobsPage />} />
           <Route path="jobs/:id" element={<JobEditorPage />} />
           <Route path="jobs/:id/preview" element={<JobPreviewPage />} />
