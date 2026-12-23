@@ -2,6 +2,7 @@ import { AlertTriangle, Eye, FileText, RefreshCw, Sparkles } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '../../lib/api'
+import { loadJobs } from '../../services/jobs'
 import { cn } from '../../lib/cn'
 import { admin, fmtBytes, fmtDate, type AdminJob, type AdminJobDetail, type JobDocument, type JobForm, type SemanticResult } from '../api'
 import { ResumeViewer } from '../components/ResumeViewer'
@@ -43,6 +44,9 @@ function JobEditor({ initial, job, onSaved, reload }: { initial: JobForm; job: A
   const [params] = useSearchParams()
   const [f, setF] = useState<JobForm>(initial)
   const team = useAsync(() => admin.interviewers(), [])
+  // the public job board's canonical category list (same source the Find a Job filter uses)
+  const categoryList = useAsync(() => loadJobs({ page: 1, limit: 1 }), [])
+  const categoryOptions = categoryList.data?.facets.categoryCounts.map((c) => c.category) ?? []
   const [msg, setMsg] = useState<{ kind: 'error' | 'success' | 'info'; text: ReactNode } | null>(params.get('review') && job?.source_document_id ? { kind: 'info', text: 'This draft was generated from the uploaded job description. Check the highlighted fields, then save it as a draft or publish it.' } : null)
   const [busy, setBusy] = useState(false)
   const [viewDoc, setViewDoc] = useState<JobDocument | null>(null)
@@ -153,7 +157,7 @@ function JobEditor({ initial, job, onSaved, reload }: { initial: JobForm; job: A
             <div className="grid gap-3 sm:grid-cols-2">
               <F label="Location (city)" tag={tag('location')}><In required value={f.location} onChange={set('location')} className={flag('location')} data-field="location" /></F>
               <F label="Country" tag={tag('country')}><In required value={f.country} onChange={set('country')} className={flag('country')} data-field="country" /></F>
-              <F label="Category" hint="Used as the public filter, e.g. Technology" tag={tag('category')}><In value={f.category ?? ''} onChange={set('category')} className={flag('category')} data-field="category" /></F>
+              <F label="Category" hint="Public filter on Find a Job; pick one of the site's sectors (free text is kept)" tag={tag('category')}><In list="job-category-options" value={f.category ?? ''} onChange={set('category')} className={flag('category')} data-field="category" /><datalist id="job-category-options">{categoryOptions.map((c) => <option key={c} value={c} />)}</datalist></F>
               <F label="Department" tag={tag('department')}><In value={f.department ?? ''} onChange={set('department')} className={flag('department')} data-field="department" /></F>
               <F label="Employment type" tag={tag('employmentType')}><Sel value={f.employmentType} onChange={set('employmentType')} className={flag('employmentType')} data-field="employmentType"><option value="permanent">Full-time / Permanent</option><option value="part_time">Part-time</option><option value="contract">Contract</option><option value="interim">Interim</option><option value="internship">Internship</option><option value="executive">Executive search</option></Sel></F>
               <F label="Work mode" tag={tag('workMode')}><Sel value={f.workMode ?? ''} onChange={(e) => setF((v) => ({ ...v, workMode: (e.target.value || null) as JobForm['workMode'] }))} className={flag('workMode')} data-field="workMode"><option value="">Not specified</option><option value="on_site">Work from office</option><option value="hybrid">Hybrid</option><option value="remote">Remote</option></Sel></F>

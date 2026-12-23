@@ -5,6 +5,14 @@
  * Exits non-zero on the first failed assertion. No mock data: everything round-trips through PostgreSQL.
  */
 const base = process.env.E2E_BASE ?? `http://localhost:${process.env.PORT ?? 8787}`
+// One connection per request: the suite pauses for seconds while the worker runs, and reusing an idle keep-alive socket
+// the server has meanwhile closed surfaces as a spurious ECONNRESET ("fetch failed") that aborts the whole run.
+const rawFetch = globalThis.fetch
+globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  const headers = new Headers(init?.headers)
+  headers.set('connection', 'close')
+  return rawFetch(input, { ...init, headers })
+}) as typeof fetch
 const email = process.env.ADMIN_EMAIL!
 const password = process.env.ADMIN_PASSWORD!
 let cookie = ''
@@ -244,7 +252,12 @@ assert(rerun.extraction_status === 'completed' && ((await (await api(`/api/admin
 
 // ---- Scraping: sources → criteria → background run on the internal database → results → shortlist → history → schedules → cancel ----
 type SrcT = { id: string; status: string; operational: boolean; requires: string[] }
-const srcs = await (await api('/api/admin/scraping/sources')).json() as SrcT[]
+// a run aborted inside the Integrations section can leave the fake licensed feed saved; clear it so source statuses are honest
+{
+  const cat = (await (await api('/api/admin/integrations')).json() as { settings: { integrations: { id: string; fields: { source: string }[] }[] } }).settings
+  if (cat.integrations.find((i) => i.id === 'sourcing_feed')?.fields.some((f) => f.source === 'dashboard')) await api('/api/admin/integrations/sourcing_feed/reset', { method: 'POST' })
+}
+const srcs = await (await api('/api/admin/scraping/sources?fresh=true')).json() as SrcT[]
 assert(srcs.length === 6 && srcs.find((x) => x.id === 'talent_db')?.operational === true, 'six sources listed; the Talent candidate database is connected')
 assert(srcs.find((x) => x.id === 'indeed')?.status === 'not_supported' && srcs.find((x) => x.id === 'linkedin')?.status === 'authorization_required' && srcs.find((x) => x.id === 'licensed_feed')?.status === 'authorization_required', 'unauthorized platforms are reported honestly, never as connected')
 r = await api('/api/admin/scraping/criteria', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId: job.id }) })
@@ -309,8 +322,8 @@ let talentCid = ''
   assert(r.status === 201 && /^GCC-SUB-\d{6}$/.test(receipt.reference) && /^GCC-CAN-\d{6}$/.test(receipt.candidateReference), `talent submission accepted as ${receipt.reference} for ${receipt.candidateReference}`)
   r = await fetch(base + '/api/talent/submissions', { method: 'POST', body: tfd })
   assert(r.status === 200 && ((await j(r)) as { reference: string }).reference === receipt.reference, 'replaying the same clientKey returns the same submission (no duplicate record)')
-  const pub = await (await fetch(base + `/api/talent/submissions/${receipt.reference}?email=talent-${stamp}@example.com`)).json() as { steps: { key: string; status: string }[] }
-  assert(Array.isArray(pub.steps) && pub.steps.some((x) => x.key === 'received' && x.status === 'done'), 'candidate can check their submission status with reference + email')
+  const pub = await (await fetch(base + `/api/talent/submissions/${receipt.reference}?email=talent-${stamp}@example.com`)).json() as { steps: { key: string; done: boolean }[] }
+  assert(Array.isArray(pub.steps) && pub.steps.some((x) => x.key === 'received' && x.done === true), 'candidate can check their submission status with reference + email')
   assert((await fetch(base + `/api/talent/submissions/${receipt.reference}?email=wrong@example.com`)).status === 404, 'status lookup with the wrong email reveals nothing')
 
   type SubT = { id: string; reference: string; status: string; candidate_id: string; scan_status: string; storage_status: string; extraction_status: string; ai_status: string; index_status: string }
@@ -332,7 +345,7 @@ let talentCid = ''
   assert(['processed', 'needs_review'].includes(finalSub.status), `processing pipeline finished (${finalSub.status}) within the time budget`)
   for (const stage of ['scan', 'text', 'profile', 'index', 'complete']) assert(prof.events.some((e) => e.stage === stage), `processing event recorded for stage "${stage}"`)
   assert(prof.candidate.current_designation === 'Payroll Specialist', 'AI extraction did not overwrite the candidate-declared designation')
-  if (aiLive) assert(prof.extraction?.structured_by === 'ai' && prof.skills.some((x) => x.source === 'extracted'), 'AI structured the CV and added extracted skills with provenance')
+  if (aiLive) assert(Boolean(prof.extraction?.structured_by) && prof.extraction?.structured_by !== 'heuristic' && prof.skills.some((x) => x.source === 'extracted'), `AI structured the CV (${prof.extraction?.structured_by}) and added extracted skills with provenance`)
 
   const found = await (await api('/api/admin/talent/candidates/query', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ skills: ['Workday', 'payroll'], minExperience: 5, location: 'Dubai', noticePeriod: ['30_days'] }) })).json() as { items: { id: string }[]; total: number }
   assert(found.items.some((x) => x.id === cid), 'server-side filters (skills AND, experience, location, notice period) find the candidate')
@@ -364,7 +377,7 @@ let talentCid = ''
 // ---- Integrations: dashboard-managed settings → validated → applied live (no restart) → checked → audited → reset ----
 type CatT = { mode: string; dedicatedKey: boolean; integrations: { id: string; status: string; detail: string | null; checks: { name: string; ok: boolean }[]; fields: { key: string; kind: string; source: string; set: boolean; value: string | null }[]; lastChangedBy: string | null }[] }
 const cat0 = (await (await api('/api/admin/integrations')).json() as { settings: CatT }).settings
-assert(cat0.mode === 'db' && cat0.integrations.map((i) => i.id).join() === 'ai,email,google,storage,sourcing_feed,linkedin,naukri', 'integrations catalogue lists the seven managed integrations (dashboard mode)')
+assert(cat0.mode === 'db' && cat0.integrations.map((i) => i.id).join() === 'ai,email,google,storage,google_drive,sourcing_feed,linkedin,naukri', 'integrations catalogue lists the eight managed integrations (dashboard mode)')
 assert(cat0.integrations.every((i) => i.fields.filter((f) => f.kind === 'secret').every((f) => f.value === null)), 'secret values are never returned to the browser')
 if (cat0.integrations.find((i) => i.id === 'sourcing_feed')!.fields.some((f) => f.source === 'dashboard')) await api('/api/admin/integrations/sourcing_feed/reset', { method: 'POST' })
 const feed = createServer((rq, rs) => { if (rq.url === '/health') { rs.writeHead(rq.headers.authorization === 'Bearer e2e-token' ? 200 : 401); return rs.end('{}') } rs.writeHead(404); rs.end() })
@@ -387,7 +400,7 @@ assert((await api('/api/admin/integrations/ai', { method: 'PUT', headers: { 'con
 const tested = await j(await api('/api/admin/integrations/ai/test', { method: 'POST' })) as { status: string; checks: { name: string; ok: boolean; detail: string }[] }
 assert(tested.status === (aiLive ? 'connected' : 'not_configured') || tested.status === 'error', `AI connection test runs a real check (${tested.status}: ${tested.checks.map((c) => `${c.name} ${c.ok ? 'ok' : 'FAIL'}`).join(', ') || 'no backend'})`)
 const synced = await j(await api('/api/admin/integrations/sync', { method: 'POST' })) as { results: Record<string, { status: string }> }
-assert(Object.keys(synced.results).length === 7 && synced.results.storage.status === 'connected', 'Sync all re-checks every integration (storage probe is real)')
+assert(Object.keys(synced.results).length === 8 && synced.results.storage.status === 'connected', 'Sync all re-checks every integration (storage probe is real)')
 r = await api('/api/admin/integrations/sourcing_feed/reset', { method: 'POST' })
 saved = await j(r) as typeof saved
 assert(r.status === 200 && saved.changed.length === 3 && saved.result.status === 'not_configured', 'Reset to environment removes the dashboard values and re-checks')

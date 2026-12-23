@@ -147,7 +147,7 @@ function ProfileCard({ p, canManage, onAct, onSaved }: { p: TalentProfile; canMa
       </dl>
       {p.extraction && (
         <p className="mt-3 text-xs text-stone">
-          Latest extraction: {p.extraction.structured_by ?? p.extraction.extractor}{p.extraction.model ? ` · ${p.extraction.model}` : ''}{p.extraction.extraction_version ? ` · v${p.extraction.extraction_version}` : ''} · {p.extraction.text_length.toLocaleString()} chars{p.extraction.ocr_used ? ' · OCR used' : ''} · {fmtDate(p.extraction.updated_at, true)}
+          Latest extraction: {p.extraction.structured_by ?? p.extraction.extractor}{p.extraction.model && p.extraction.model !== p.extraction.structured_by ? ` · ${p.extraction.model}` : ''}{p.extraction.extraction_version ? ` · v${p.extraction.extraction_version}` : ''} · {p.extraction.text_length.toLocaleString()} chars{p.extraction.ocr_used ? ' · OCR used' : ''} · {fmtDate(p.extraction.updated_at, true)}
           {p.embedding ? ` · semantic index ${p.embedding.model}` : ' · no semantic index'}
         </p>
       )}

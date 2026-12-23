@@ -95,8 +95,9 @@ export function JobSearch() {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const items = data?.items ?? []
   const countries = data?.facets.countries ?? []
-  const categories = data?.facets.categories ?? []
   const categoryCounts = data?.facets.categoryCounts ?? []
+  // the full category list (every sector, zero counts included) drives both the dropdown and the chip strip
+  const categories = categoryCounts.map((c) => c.category)
   const liveTotal = categoryCounts.reduce((n, c) => n + c.count, 0) + (data && !filtered ? Math.max(0, total - categoryCounts.reduce((n, c) => n + c.count, 0)) : 0)
 
   // no live roles at all (not just no matches): the registration call to action
@@ -146,7 +147,7 @@ export function JobSearch() {
           </button>
           {categoryCounts.map((c) => (
             <button key={c.category} type="button" onClick={() => pickCategory(c.category)} aria-pressed={category === c.category} className={cn('inline-flex min-h-10 items-center gap-1.5 rounded-full border px-4 text-sm font-semibold transition-colors', category === c.category ? 'border-ink bg-ink text-white' : 'border-line bg-white text-ink hover:border-ink')}>
-              {c.category}<span className={cn('text-xs', category === c.category ? 'text-white/70' : 'text-stone')}>{c.count}</span>
+              {c.category}<span className={cn('text-xs', category === c.category ? 'text-white/70' : 'text-stone')} aria-label={`${c.count} ${c.count === 1 ? 'role' : 'roles'}`}>{c.count}</span>
             </button>
           ))}
         </nav>
