@@ -2,6 +2,10 @@ import pg from 'pg'
 import type { Config } from '../config.js'
 import { connectionOptions } from './connection.js'
 
+// DATE columns (effective dates, contract/PO/project dates) stay 'YYYY-MM-DD' strings instead of becoming local-midnight
+// JS Dates that shift a day when serialised as UTC.
+pg.types.setTypeParser(pg.types.builtins.DATE, (v) => v)
+
 export type Db = pg.Pool
 export type Queryable = pg.Pool | pg.PoolClient
 

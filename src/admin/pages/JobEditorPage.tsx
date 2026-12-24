@@ -7,6 +7,7 @@ import { cn } from '../../lib/cn'
 import { admin, fmtBytes, fmtDate, type AdminJob, type AdminJobDetail, type JobDocument, type JobForm, type SemanticResult } from '../api'
 import { ResumeViewer } from '../components/ResumeViewer'
 import { Alert, Badge, Btn, Card, F, In, Modal, Score, Sel, Ta, Toggle, useAsync } from '../components/ui'
+import { useFeature } from '../features'
 
 const empty: JobForm = { title: '', location: '', country: 'India', category: '', employmentType: 'permanent', salaryRange: '', summary: '', description: '', closesAt: null, requiredSkills: [], preferredSkills: [], vacancies: 1, aiScreeningEnabled: true, education: [], certifications: [], languages: [], benefits: [], technologies: [], highlights: [], urgent: false, sourceDocumentPublic: false }
 
@@ -16,7 +17,7 @@ const toForm = (d: AdminJob): JobForm => ({
   requiredSkills: d.required_skills ?? [], preferredSkills: d.preferred_skills ?? [], minExperienceYears: num(d.min_experience_years), vacancies: d.vacancies ?? 1, assignedRecruiterId: d.assigned_recruiter_id, scoringWeights: d.scoring_weights, aiScreeningEnabled: d.ai_screening_enabled ?? true,
   companyName: d.company_name ?? '', companyDescription: d.company_description ?? '', companyWebsite: d.company_website ?? '', companyLocation: d.company_location ?? '', workMode: d.work_mode ?? null,
   salaryMin: num(d.salary_min), salaryMax: num(d.salary_max), salaryCurrency: d.salary_currency ?? '', salaryPeriod: d.salary_period ?? null, salaryNotes: d.salary_notes ?? '', maxExperienceYears: num(d.max_experience_years),
-  education: d.education ?? [], certifications: d.certifications ?? [], languages: d.languages ?? [], benefits: d.benefits ?? [], technologies: d.technologies ?? [], highlights: d.highlights ?? [], urgent: d.urgent ?? false, sourceDocumentPublic: d.source_document_public ?? false,
+  education: d.education ?? [], certifications: d.certifications ?? [], languages: d.languages ?? [], benefits: d.benefits ?? [], technologies: d.technologies ?? [], highlights: d.highlights ?? [], urgent: d.urgent ?? false, sourceDocumentPublic: d.source_document_public ?? false, clientId: d.client_id ?? null, projectId: d.project_id ?? null,
 })
 
 /** Extraction keys (dot paths from the server) → form fields they correspond to. */
@@ -44,6 +45,9 @@ function JobEditor({ initial, job, onSaved, reload }: { initial: JobForm; job: A
   const [params] = useSearchParams()
   const [f, setF] = useState<JobForm>(initial)
   const team = useAsync(() => admin.interviewers(), [])
+  const clientsOn = useFeature('clients')
+  const clientOpts = useAsync(() => (clientsOn ? admin.clientOptions() : Promise.resolve(null)), [clientsOn])
+  const projectOpts = useAsync(() => (clientsOn ? admin.projectOptions().catch(() => null) : Promise.resolve(null)), [clientsOn])
   // the public job board's canonical category list (same source the Find a Job filter uses)
   const categoryList = useAsync(() => loadJobs({ page: 1, limit: 1 }), [])
   const categoryOptions = categoryList.data?.facets.categoryCounts.map((c) => c.category) ?? []
@@ -203,6 +207,8 @@ function JobEditor({ initial, job, onSaved, reload }: { initial: JobForm; job: A
             <F label="Certifications" hint="Comma-separated"><In value={f.certifications.join(', ')} onChange={(e) => setF((v) => ({ ...v, certifications: splitComma(e.target.value) }))} /></F>
             <F label="Benefits" hint="One per line" className="sm:col-span-2" tag={tag('benefits')}><Ta rows={3} value={f.benefits.join('\n')} onChange={(e) => setF((v) => ({ ...v, benefits: splitLines(e.target.value) }))} className={flag('benefits')} data-field="benefits" /></F>
             <F label="Assigned recruiter" hint="Receives review notifications for this job"><Sel value={f.assignedRecruiterId ?? ''} onChange={set('assignedRecruiterId')}><option value="">Unassigned</option>{(team.data ?? []).filter((t) => t.role !== 'interviewer').map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</Sel></F>
+            {clientsOn && <F label="Client" hint="Requirement raised for"><Sel value={f.clientId ?? ''} onChange={set('clientId')}><option value="">Internal / none</option>{(clientOpts.data?.items ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Sel></F>}
+            {clientsOn && <F label="Project"><Sel value={f.projectId ?? ''} onChange={set('projectId')}><option value="">None</option>{(projectOpts.data?.items ?? []).filter((p) => !f.clientId || p.client_id === f.clientId).map((p) => <option key={p.id} value={p.id}>{p.reference} · {p.name}</option>)}</Sel></F>}
             <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" checked={f.aiScreeningEnabled} onChange={(e) => setF((v) => ({ ...v, aiScreeningEnabled: e.target.checked }))} className="size-4 accent-ink" /> Screen applications for this job automatically</label>
           </div>
         </Card>

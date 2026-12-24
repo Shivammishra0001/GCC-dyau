@@ -25,7 +25,7 @@ export type ExtractionStatus = 'queued' | 'extracting_text' | 'analyzing' | 'str
 export type AdminJob = {
   id: string; slug: string; title: string; location: string; country: string; category: string | null; employment_type: string; salary_range: string | null; summary: string | null; description: string; status: JobStatus; published_at: string | null; closes_at: string | null; created_at: string; updated_at: string; application_count?: number
   department: string | null; responsibilities: string | null; required_skills: string[]; preferred_skills: string[]; min_experience_years: string | number | null; vacancies: number; assigned_recruiter_id: string | null; scoring_weights: Weights | null; ai_screening_enabled: boolean
-  source_document_id: string | null; source_document_public: boolean; reviewed_by: string | null; reviewed_at: string | null
+  source_document_id: string | null; source_document_public: boolean; reviewed_by: string | null; reviewed_at: string | null; client_id?: string | null; project_id?: string | null
   company_name: string | null; company_description: string | null; company_website: string | null; company_location: string | null; work_mode: WorkMode | null
   salary_min: string | number | null; salary_max: string | number | null; salary_currency: string | null; salary_period: SalaryPeriod | null; salary_notes: string | null; max_experience_years: string | number | null
   education: string[]; certifications: string[]; languages: string[]; benefits: string[]; technologies: string[]; highlights: string[]; urgent: boolean
@@ -36,7 +36,7 @@ export type JobForm = {
   title: string; location: string; country: string; category?: string | null; employmentType: string; salaryRange?: string | null; summary?: string | null; description: string; closesAt?: string | null; department?: string | null; responsibilities?: string | null; requiredSkills: string[]; preferredSkills: string[]; minExperienceYears?: number | null; vacancies: number; assignedRecruiterId?: string | null; scoringWeights?: Weights | null; aiScreeningEnabled: boolean
   companyName?: string | null; companyDescription?: string | null; companyWebsite?: string | null; companyLocation?: string | null; workMode?: WorkMode | null
   salaryMin?: number | null; salaryMax?: number | null; salaryCurrency?: string | null; salaryPeriod?: SalaryPeriod | null; salaryNotes?: string | null; maxExperienceYears?: number | null
-  education: string[]; certifications: string[]; languages: string[]; benefits: string[]; technologies: string[]; highlights: string[]; urgent: boolean; sourceDocumentPublic: boolean
+  education: string[]; certifications: string[]; languages: string[]; benefits: string[]; technologies: string[]; highlights: string[]; urgent: boolean; sourceDocumentPublic: boolean; clientId?: string | null; projectId?: string | null
 }
 /** Validated output of the JD extractor (server/services/jdExtraction.ts). Nulls mean "not stated in the document". */
 export type JdExtraction = {
@@ -177,6 +177,57 @@ export type CandidateAiSummary = { summary: string; strengths: string[]; gaps: s
 export type InterviewQuestion = { question: string; intent: string; dimension: 'technical' | 'experience' | 'behavioural' | 'motivation' | 'logistics'; evidence: string | null }
 export type QuestionSet = { id: string; application_id: string; model: string; questions: InterviewQuestion[]; generated_by: string | null; generated_by_name: string | null; created_at: string }
 export type PlacementInput = { candidateId: string; applicationId?: string | null; jobId?: string | null; engagementType?: EngagementType; startDate?: string | null; closingRecruiterId?: string | null; creditSplit?: { sourcing: number; closing: number }; notes?: string | null }
+// ---- Workforce 360 Phase 3: clients, contracts, rate cards, purchase orders, projects ----
+const MINOR_DECIMALS: Record<string, number> = { BHD: 3, KWD: 3, OMR: 3, IQD: 3, JOD: 3, JPY: 0, KRW: 0 }
+export const currencyDecimals = (c: string) => MINOR_DECIMALS[c.toUpperCase()] ?? 2
+/** integer minor units → "AED 1,250.50" (mirror of server/lib/money.ts) */
+export const fmtMoney = (minor: string | number | null | undefined, currency: string) => {
+  if (minor == null) return '—'
+  const d = currencyDecimals(currency); const n = Number(minor) / 10 ** d
+  return `${currency.toUpperCase()} ${new Intl.NumberFormat(currency.toUpperCase() === 'INR' ? 'en-IN' : 'en-GB', { minimumFractionDigits: d, maximumFractionDigits: d }).format(n)}`
+}
+export type ClientStatus = 'prospect' | 'active' | 'on_hold' | 'inactive'
+export const CONTACT_ROLES = ['authorized', 'billing', 'hiring_manager', 'timesheet_approver', 'executive'] as const
+export type Client = {
+  id: string; reference: string; name: string; corporate_group: string | null; industry: string | null; region: string | null; country: string | null; state: string | null; city: string | null; billing_address: string | null; website: string | null
+  tax_id: string | null; registration_no: string | null; payment_terms_days: number; currency: string; status: ClientStatus; owner_id: string | null; owner_name: string | null; employer_enquiry_id: string | null; notes: string | null; created_at: string; updated_at: string
+  entities: number; contacts: number; active_contracts: number; open_projects: number; open_requirements: number
+}
+export type ClientInput = { name: string; corporateGroup?: string | null; industry?: string | null; region?: string | null; country?: string | null; state?: string | null; city?: string | null; billingAddress?: string | null; website?: string | null; taxId?: string | null; registrationNo?: string | null; paymentTermsDays: number; currency: string; status: ClientStatus; ownerId?: string | null; notes?: string | null }
+export type ClientEntity = { id: string; client_id: string; name: string; country: string | null; state: string | null; city: string | null; address: string | null; tax_id: string | null; registration_no: string | null; currency: string | null; is_billing_default: boolean; is_active: boolean }
+export type ClientEntityInput = { name: string; country?: string | null; state?: string | null; city?: string | null; address?: string | null; taxId?: string | null; registrationNo?: string | null; currency?: string | null; isBillingDefault: boolean; isActive: boolean }
+export type ClientContact = { id: string; client_id: string; client_entity_id: string | null; entity_name: string | null; name: string; title: string | null; email: string | null; phone: string | null; roles: string[]; is_primary: boolean; is_active: boolean }
+export type ClientContactInput = { clientEntityId?: string | null; name: string; title?: string | null; email?: string | null; phone?: string | null; roles: string[]; isPrimary: boolean; isActive: boolean }
+export type ClientDetail = Omit<Client, 'entities' | 'contacts'> & { entities: ClientEntity[]; contacts: ClientContact[] }
+export type ContractKind = 'msa' | 'sow' | 'amendment' | 'nda' | 'other'
+export type ContractStatus = 'draft' | 'active' | 'expired' | 'terminated' | 'renewed'
+export type BillingCycle = 'weekly' | 'fortnightly' | 'monthly' | 'milestone' | 'on_placement'
+export type RateUnit = 'hour' | 'day' | 'month' | 'milestone' | 'placement'
+export type RateCardLine = { id: string; rate_card_id: string; role_title: string; level: string | null; location: string | null; unit: RateUnit; bill_rate_minor: string; cost_rate_minor: string | null; overtime_multiplier: string | null; notes: string | null; position: number }
+export type RateCard = { id: string; contract_id: string; name: string; version: number; effective_from: string; effective_to: string | null; currency: string; status: 'draft' | 'active' | 'superseded'; notes: string | null; created_at: string; lines: RateCardLine[] }
+export type RateCardInput = { name: string; effectiveFrom: string; currency?: string; notes?: string | null; lines: { roleTitle: string; level?: string | null; location?: string | null; unit: RateUnit; billRate: string; costRate?: string | null; overtimeMultiplier?: number | null; notes?: string | null }[] }
+export type PurchaseOrder = { id: string; client_id: string; contract_id: string | null; po_number: string; amount_minor: string; consumed_minor: string; currency: string; start_date: string | null; end_date: string | null; status: 'open' | 'exhausted' | 'closed' | 'cancelled'; alert_threshold_percent: number; notes: string | null; created_at: string; client_name?: string; contract_reference?: string | null; contract_title?: string | null }
+export type PurchaseOrderInput = { clientId: string; contractId?: string | null; poNumber: string; amount: string; currency: string; startDate?: string | null; endDate?: string | null; status?: PurchaseOrder['status']; alertThresholdPercent?: number; notes?: string | null }
+export type Contract = {
+  id: string; reference: string; client_id: string; client_entity_id: string | null; legal_entity_id: string; parent_id: string | null; kind: ContractKind; title: string; external_reference: string | null; status: ContractStatus; engagement_type: EngagementType | null
+  start_date: string | null; end_date: string | null; auto_renew: boolean; renewal_notice_days: number; currency: string; payment_terms_days: number | null; billing_cycle: BillingCycle | null; timesheet_required: boolean; leave_billable: boolean; overtime_policy: string | null
+  placement_fee_percent: string | null; placement_fee_minor: string | null; guarantee_days: number | null; commercial_terms: string | null; notes: string | null; document_name: string | null; created_at: string; updated_at: string
+  client_name: string; client_reference: string; client_entity_name: string | null; legal_entity_code: string; legal_entity_name: string; parent_reference: string | null; parent_title: string | null; active_rate_cards: number; open_pos: number; children: number
+}
+export type ContractDetail = Contract & { rateCards: RateCard[]; purchaseOrders: PurchaseOrder[] }
+export type ContractInput = {
+  clientId: string; clientEntityId?: string | null; legalEntityId: string; parentId?: string | null; kind: ContractKind; title: string; externalReference?: string | null; status: ContractStatus; engagementType?: EngagementType | null
+  startDate?: string | null; endDate?: string | null; autoRenew: boolean; renewalNoticeDays: number; currency: string; paymentTermsDays?: number | null; billingCycle?: BillingCycle | null; timesheetRequired: boolean; leaveBillable: boolean; overtimePolicy?: string | null
+  placementFeePercent?: number | null; placementFee?: string | null; guaranteeDays?: number | null; commercialTerms?: string | null; notes?: string | null
+}
+export type ProjectStatus = 'planned' | 'active' | 'on_hold' | 'completed' | 'cancelled'
+export type Project = {
+  id: string; reference: string; name: string; client_id: string; client_entity_id: string | null; legal_entity_id: string; contract_id: string | null; purchase_order_id: string | null; project_manager_id: string | null; region: string | null; country: string | null; state: string | null; city: string | null
+  work_location: string | null; work_mode: WorkMode | null; engagement_type: EngagementType; currency: string; holiday_calendar: string | null; start_date: string | null; end_date: string | null; status: ProjectStatus; notes: string | null; created_at: string
+  client_name: string; client_reference: string; client_entity_name: string | null; legal_entity_code: string; legal_entity_name: string; contract_reference: string | null; contract_title: string | null; po_number: string | null; project_manager_name: string | null; open_requirements: number
+}
+export type ProjectInput = { name: string; clientId: string; clientEntityId?: string | null; legalEntityId: string; contractId?: string | null; purchaseOrderId?: string | null; projectManagerId?: string | null; region?: string | null; country?: string | null; state?: string | null; city?: string | null; workLocation?: string | null; workMode?: WorkMode | null; engagementType: EngagementType; currency: string; holidayCalendar?: string | null; startDate?: string | null; endDate?: string | null; status: ProjectStatus; notes?: string | null }
+export type CommercialOutlook = { contracts: { id: string; reference: string; title: string; end_date: string; auto_renew: boolean; client_name: string; client_id: string }[]; purchaseOrders: { id: string; po_number: string; end_date: string | null; amount_minor: string; consumed_minor: string; currency: string; client_name: string; client_id: string }[]; projects: { id: string; reference: string; name: string; end_date: string; client_name: string }[] }
 export type PlacementPatch = Partial<{ engagementType: EngagementType; status: PlacementStatus; startDate: string | null; endDate: string | null; closingRecruiterId: string | null; sourcingRecruiterId: string | null; creditSplit: { sourcing: number; closing: number }; notes: string | null; reason: string }>
 export type TalentManualUpdate = Partial<{ full_name: string; email: string; phone: string | null; headline: string | null; location: string | null; city: string | null; country: string | null; current_designation: string | null; current_company: string | null; total_experience_years: number | null; preferred_location: string | null; notice_period: string | null; professional_summary: string | null; linkedin: string | null; industries: string[]; languages: string[]; assigned_recruiter_id: string | null }>
 
@@ -401,6 +452,30 @@ export const admin = {
   candidateAiSummary: (candidateId: string) => adminApi.post<CandidateAiSummary>(`/talent/candidates/${candidateId}/summary`),
   interviewQuestions: (applicationId: string) => adminApi.get<{ items: QuestionSet[] }>(`/applications/${applicationId}/interview-questions`),
   generateInterviewQuestions: (applicationId: string) => adminApi.post<QuestionSet>(`/applications/${applicationId}/interview-questions`),
+  // ---- Workforce 360 Phase 3 ----
+  clients: (f: { q?: string; status?: ClientStatus; page?: number; limit?: number }) => adminApi.get<{ items: Client[]; total: number }>(`/clients${qs({ limit: 25, ...f })}`),
+  clientOptions: () => adminApi.get<{ items: { id: string; name: string; reference: string; status: string; currency: string }[] }>('/clients/options'),
+  clientOutlook: () => adminApi.get<CommercialOutlook>('/clients/outlook'),
+  runCommercialReminders: () => adminApi.post<{ sent: number; checked: Record<string, number> }>('/clients/reminders/run'),
+  client: (id: string) => adminApi.get<ClientDetail>(`/clients/${id}`),
+  createClient: (body: ClientInput) => adminApi.post<ClientDetail>('/clients', body),
+  createClientFromEnquiry: (enquiryId: string) => adminApi.post<ClientDetail>(`/clients/from-enquiry/${enquiryId}`),
+  updateClient: (id: string, body: ClientInput) => adminApi.put<ClientDetail>(`/clients/${id}`, body),
+  saveClientEntity: (clientId: string, body: ClientEntityInput, id?: string) => (id ? adminApi.put<ClientEntity>(`/clients/${clientId}/entities/${id}`, body) : adminApi.post<ClientEntity>(`/clients/${clientId}/entities`, body)),
+  saveClientContact: (clientId: string, body: ClientContactInput, id?: string) => (id ? adminApi.put<ClientContact>(`/clients/${clientId}/contacts/${id}`, body) : adminApi.post<ClientContact>(`/clients/${clientId}/contacts`, body)),
+  contracts: (f: { clientId?: string; status?: ContractStatus; kind?: ContractKind; expiringDays?: number; page?: number; limit?: number }) => adminApi.get<{ items: Contract[]; total: number }>(`/contracts${qs({ limit: 50, ...f })}`),
+  contract: (id: string) => adminApi.get<ContractDetail>(`/contracts/${id}`),
+  createContract: (body: ContractInput) => adminApi.post<ContractDetail>('/contracts', body),
+  updateContract: (id: string, patch: Partial<ContractInput>) => adminApi.patch<ContractDetail>(`/contracts/${id}`, patch),
+  createRateCard: (contractId: string, body: RateCardInput) => adminApi.post<ContractDetail>(`/contracts/${contractId}/rate-cards`, body),
+  purchaseOrders: (f: { clientId?: string; contractId?: string; status?: PurchaseOrder['status']; page?: number; limit?: number }) => adminApi.get<{ items: PurchaseOrder[]; total: number }>(`/purchase-orders${qs({ limit: 50, ...f })}`),
+  createPurchaseOrder: (body: PurchaseOrderInput) => adminApi.post<PurchaseOrder>('/purchase-orders', body),
+  updatePurchaseOrder: (id: string, patch: { status?: PurchaseOrder['status']; startDate?: string | null; endDate?: string | null; alertThresholdPercent?: number; notes?: string | null }) => adminApi.patch<PurchaseOrder>(`/purchase-orders/${id}`, patch),
+  projects: (f: { q?: string; clientId?: string; status?: ProjectStatus; managerId?: string; page?: number; limit?: number }) => adminApi.get<{ items: Project[]; total: number }>(`/projects${qs({ limit: 25, ...f })}`),
+  projectOptions: () => adminApi.get<{ items: { id: string; name: string; reference: string; client_id: string; status: string }[] }>('/projects/options'),
+  project: (id: string) => adminApi.get<Project>(`/projects/${id}`),
+  createProject: (body: ProjectInput) => adminApi.post<Project>('/projects', body),
+  updateProject: (id: string, patch: Partial<ProjectInput>) => adminApi.patch<Project>(`/projects/${id}`, patch),
 }
 export const fmtScore = (s?: string | number | null) => (s == null ? '—' : `${Math.round(Number(s))}`)
 

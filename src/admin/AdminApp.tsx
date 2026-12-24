@@ -31,6 +31,9 @@ import { HrOverviewPage } from './pages/workforce/HrOverviewPage'
 import { OrganisationPage } from './pages/workforce/OrganisationPage'
 import { PlacementsPage } from './pages/workforce/PlacementsPage'
 import { ReferralsPage } from './pages/workforce/ReferralsPage'
+import { ClientsPage } from './pages/workforce/ClientsPage'
+import { ClientDetailPage } from './pages/workforce/ClientDetailPage'
+import { ProjectsPage } from './pages/workforce/ProjectsPage'
 
 /** Admin portal — mounted at /admin/* and code-split from the public site. */
 export default function AdminApp() {
@@ -47,6 +50,9 @@ export default function AdminApp() {
           <Route path="organisation" element={<OrganisationPage />} />
           <Route path="placements" element={<PlacementsPage />} />
           <Route path="referrals" element={<ReferralsPage />} />
+          <Route path="clients" element={<ClientsPage />} />
+          <Route path="clients/:id" element={<ClientDetailPage />} />
+          <Route path="projects" element={<ProjectsPage />} />
           <Route path="pipeline" element={<PipelinePage />} />
           <Route path="screening" element={<ScreeningPage />} />
           <Route path="automation" element={<AutomationPage />} />

@@ -1,4 +1,4 @@
-import { Activity, BarChart3, Bell, Briefcase, Building2, Landmark, CalendarDays, Copy, Database, FileText, FolderInput, Inbox, KanbanSquare, LayoutDashboard, LogOut, Mail, Menu, Plug, Radar, Search, Settings, Sparkles, Target, UserCog, Users, Workflow, X, Handshake, Link2 } from 'lucide-react'
+import { Activity, BarChart3, Bell, Briefcase, Building2, Landmark, CalendarDays, Copy, Database, FileText, FolderInput, Inbox, KanbanSquare, LayoutDashboard, LogOut, Mail, Menu, Plug, Radar, Search, Settings, Sparkles, Target, UserCog, Users, Workflow, X, Handshake, Link2, Building, FolderKanban } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { Logo } from '../components/brand/Logo'
@@ -37,6 +37,10 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
     { to: '/admin/talent/imports', label: 'Bulk Import', icon: FolderInput, roles: STAFF },
     { to: '/admin/placements', label: 'Placements', icon: Handshake, roles: [...STAFF, 'viewer', 'operations_manager', 'finance_manager'], feature: 'attribution' },
     { to: '/admin/referrals', label: 'Referral Links', icon: Link2, roles: STAFF, feature: 'attribution' },
+  ] },
+  { title: 'Clients & Projects', items: [
+    { to: '/admin/clients', label: 'Clients & Contracts', icon: Building, roles: [...STAFF, 'viewer', 'operations_manager', 'finance_manager', 'finance_executive', 'project_manager'], feature: 'clients' },
+    { to: '/admin/projects', label: 'Projects', icon: FolderKanban, roles: [...STAFF, 'viewer', 'operations_manager', 'finance_manager', 'finance_executive', 'project_manager'], feature: 'projects' },
   ] },
   { title: 'AI & Automation', items: [
     { to: '/admin/screening', label: 'AI Resume Screening', icon: Sparkles, roles: [...STAFF, 'viewer'] },

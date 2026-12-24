@@ -10,7 +10,7 @@ Updated at the end of every phase. Evidence column names the test or script.
 | 0 | Audit, baseline, gap analysis | DONE 24 Dec 2026 | vitest 115/115, e2e 205/205 on `main` 397abde; this document |
 | 1 | Roles, permissions, organisation, HR workspace | BUILT 24 Dec 2026 — see Phase 1 report below | vitest `rbac/features/org` (11 tests), e2e Workforce section |
 | 2 | Attribution, Talent Data Bank, AI | BUILT 24 Dec 2026 — see Phase 2 report below | vitest `attribution/aiAssist` (8 tests), e2e Phase 2 section |
-| 3 | Clients, contracts, projects, rate cards | pending | |
+| 3 | Clients, contracts, projects, rate cards | BUILT 24 Dec 2026 — see Phase 3 report below | vitest `clients/contracts` (13 tests) + `money`/`zod` (6), e2e Phase 3 section |
 | 4 | Onboarding, employees, deployment | pending | |
 | 5 | Employee portal, attendance, leave, timesheets | pending | |
 | 6 | Payroll | pending | |
@@ -28,7 +28,7 @@ Updated at the end of every phase. Evidence column names the test or script.
 | 5 | Single login for all users | EXISTING | `admin_users`, sessions in PostgreSQL |
 | 5 | Multiple roles per user | DEVELOP (Phase 1) | `user_roles`, `can(roles, p)` |
 | 5 | New roles (HR, ops, PM, finance, employee, client) | DEVELOP (Phase 1) | `rbac.ts` |
-| 5 | Entity/country/client/project scoping | DEVELOP (Phase 1 model, enforced from Phase 3) | `legal_entities`, `user_entity_scopes` |
+| 5 | Entity/country/client/project scoping | TESTED (Phase 1 model; enforced on contracts, POs and projects since Phase 3; extends to employees/payroll in Phases 4–6) | `legal_entities`, `user_entity_scopes`, `scopeClause` |
 | 5 | Server-side permission enforcement | EXISTING + EXTEND | `requirePermission`, record rules |
 | 5 | Workspace redirect after login | DEVELOP (Phase 1) | `/auth/login` returns `workspace` |
 | 6 | HR dashboard overview | DEVELOP (Phase 1) | `/admin/hr`, metrics from DB |
@@ -53,11 +53,11 @@ Updated at the end of every phase. Evidence column names the test or script.
 | 9 | AI adapter reuse | EXISTING | `llm.ts` |
 | 9 | AI: parsing, skills, JD, NL search, matching | EXISTING | |
 | 9 | AI: interview questions, summaries, contract extraction, anomalies, assistant | DEVELOP (Phases 4–10) | |
-| 10 | Clients, entities, contacts, payment terms | DEVELOP (Phase 3) | |
-| 10 | Contracts, SOWs, POs, rate cards (effective-dated) | DEVELOP (Phase 3) | |
-| 11 | Engagement models | DEVELOP (Phase 3/4) | enum on placements/assignments |
+| 10 | Clients, entities, contacts, payment terms | TESTED (Phase 3) | `clients`, `client_entities`, `client_contacts`, enquiry conversion |
+| 10 | Contracts, SOWs, POs, rate cards (effective-dated) | TESTED (Phase 3) | `contracts` (frozen when active → amendment), `rate_cards` versions, `purchase_orders`, reminders |
+| 11 | Engagement models | TESTED (enum on placements, contracts, projects; assignments Phase 4) | R3.1 |
 | 12 | Onboarding workflow, employee IDs, accounts | DEVELOP (Phase 4) | |
-| 13 | Projects and assignments | DEVELOP (Phase 4) | |
+| 13 | Projects and assignments | Projects TESTED (Phase 3); assignments DEVELOP (Phase 4) | `projects`, `jobs.client_id/project_id` |
 | 14 | Employee portal | DEVELOP (Phase 5) | |
 | 15 | Attendance | DEVELOP (Phase 5) | |
 | 16 | Timesheets | DEVELOP (Phase 5) | |
@@ -120,3 +120,25 @@ Updated at the end of every phase. Evidence column names the test or script.
 **Dependencies added:** none. **Migrations:** 0011 (additive; backfill of channel/time).
 **Security checks:** every route behind `requirePermission` + the `attribution` module guard; corrections limited to `attribution.correct` (HR/admins), placements to `placements.manage`; referral tokens are random 18-byte values and resolve only while active and unexpired; recruiter upload validates the same schema as the public form plus the representation confirmation; AI prompts exclude protected attributes and AI output is stored as a labelled draft only — no status, score, rate or owner is changed by a model; activity log entries for first touch corrections, reassignment, links, placements, AI drafts.
 **Remaining / owner inputs:** default credit split and guarantee-period handling (R2.4 note); whether referral links should expire by default; incentive rules themselves are Phase 8. **Next:** Phase 3 (clients, contracts, projects, rate cards, purchase orders).
+
+## Phase 3 report (24 Dec 2026)
+
+**Implemented**
+- Client master (R3.2): `clients` with `GCC-CLI-` references, corporate group, industry, region/country/state/city, billing address, tax and registration ids, payment terms, currency, status, owner, notes; regional/billing entities; contacts with roles and a primary flag; one-click conversion of an employer enquiry into a prospect client with its contact.
+- Contracts (R3.3): MSA / SOW / amendment / NDA hierarchy under a client, signed by a GCC legal entity, with engagement model, dates, auto-renew and notice period, currency, payment terms, billing cycle, timesheet / leave-billable flags, overtime policy, placement fee (% or fixed, minor units), guarantee period, commercial text. Commercial terms freeze once active; the API answers 409 "Record an amendment instead".
+- Rate cards (R3.4): versioned per contract, effective-dated, automatic supersession, lines in minor units with cost rate and overtime multiplier; `effectiveRate(contract, role, date)` for Phases 5/7.
+- Purchase orders (R3.5): amount/currency frozen, status, dates, alert threshold, consumption column ready for billing.
+- Projects (R3.6): `GCC-PRJ-` master records linked to client, client entity, legal entity, contract, PO, project manager, location/work mode, engagement model, currency, holiday calendar, dates, status; duplicate-name guard; requirements (`jobs`) tagged with client and project.
+- Scope enforcement (R3.7): `scopeClause` applied to contracts, purchase orders and projects (read, list, create, update) — the first entity-bearing tables of the programme.
+- Reminders (R3.8): `runCommercialReminders` (worker job `commercial_reminders`, daily, plus "Send reminders now") raising `commercial` notifications once per milestone; `commercialOutlook` for the 60-day panel.
+- Money foundation: `server/lib/money.ts` (`toMinor`/`fromMinor`/`formatMoney`, 0/2/3-decimal currencies) and `fmtMoney` in the admin client; `server/lib/zod.ts` `patchSchema` so PATCH bodies never re-apply defaults.
+- UI: **Clients & Contracts** page (search/status filter, outlook panel, new client), client detail (profile, entities, contacts, contracts expandable to rate-card versions, purchase orders, projects; modals for each), **Projects** page (filters incl. "managed by me", create/edit), "Convert to client" on employer enquiries, Client/Project selects in the job editor; sidebar group *Clients & Projects* (modules `clients`, `projects`).
+
+**Reused:** `requirePermission`/`requireFeature`, `scopeClause`, `logActivity`, `notify`, queue + worker, `validate`/`wrap`, legal entities and team endpoints, UI primitives, `useFeature`.
+**Modified files:** `server/db/pool.ts` (DATE columns returned as `YYYY-MM-DD` strings), `server/routes/admin/{index,workforce}.ts`, `server/services/{jobs,queue,rbac}.ts`, `server/worker.ts`, `server/scripts/{e2e,purge-test-data}.ts`, `src/admin/{api.ts,AdminLayout.tsx,AdminApp.tsx}`, `src/admin/pages/{ApplicationsPage,JobEditorPage}.tsx`.
+**Added files:** `server/db/migrations/0012_clients_contracts.sql`, `server/lib/{money,zod}.ts` (+ tests), `server/services/clients/{clients,contracts,projects,reminders}.ts` (+ `contracts.test.ts`), `server/routes/admin/clients.ts`, `src/admin/pages/workforce/{ClientsPage,ClientDetailPage,ClientModal,ContractModals,ProjectsPage}.tsx`, `src/admin/pages/workforce/clientHelpers.ts`.
+**Dependencies added:** none. **Migrations:** 0012 (additive).
+**Permissions added:** `clients.view` (internal), `clients.manage` (admins, HR, operations, finance managers), `contracts.manage` (admins, operations, finance managers), `projects.view` (internal), `projects.manage` (admins, HR, operations, project managers).
+**Security checks:** every route behind permission + module guard; entity scope enforced server-side on contracts/POs/projects (404 outside scope, including creation); money accepted only as decimal strings/non-negative numbers and stored as integers; frozen fields enforced server-side (the UI mirrors them as disabled inputs); duplicate guards on client name, PO number and open project name; all writes logged in `activity_logs`; no AI involvement in any rate, contract or PO value.
+**Fixed on the way (latent Phase 1 bug):** zod 4 `.partial()` kept `.default()` values, so a PATCH with one field silently reset the others to their defaults — `patchSchema` now strips defaults and is used for legal entities, contracts, POs and projects. pg returned `DATE` columns as local-midnight `Date` objects, shifting them a day in JSON — the pool now returns them as plain strings.
+**Remaining / owner inputs:** contract document upload (storage layer exists; deferred to Phase 7 with invoices), maker-checker on rate-card publication, MSA/SOW mandatory fields before activation, visibility of cost rates (see R3 OWNER INPUT). **Next:** Phase 4 (employees, onboarding, assignments to projects).

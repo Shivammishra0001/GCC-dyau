@@ -21,6 +21,11 @@ export async function purgeTestData(db: { query: (sql: string, params?: unknown[
     await run('jobs', `DELETE FROM jobs`)
     await run('interviews', `DELETE FROM interviews`)
     await run('contact_enquiries', `DELETE FROM contact_enquiries`)
+    await run('projects', `DELETE FROM projects`)
+    await run('purchase_orders', `DELETE FROM purchase_orders`)
+    await run('contracts', `DELETE FROM contracts`)
+    await run('clients', `DELETE FROM clients`)
+    await run('commercial_reminders', `DELETE FROM commercial_reminders`)
     await run('employer_enquiries', `DELETE FROM employer_enquiries`)
     await run('newsletter_subscribers', `DELETE FROM newsletter_subscribers`)
     await run('resumes', `DELETE FROM resumes`)
@@ -49,6 +54,14 @@ export async function purgeTestData(db: { query: (sql: string, params?: unknown[
   await run('jobs', `DELETE FROM jobs WHERE id IN (${testJobs})`) // before the documents: the job match depends on source_document_id
   await run('job_documents', `DELETE FROM job_documents WHERE original_filename ~ '^(E2E|UI)[ -]'`)
   await run('test_members', `DELETE FROM admin_users WHERE role <> 'super_admin' AND email::text LIKE '%@example.com'`)
+  // Phase 3 commercial rows: projects → purchase orders → contracts → clients (RESTRICT FKs), then their reminder markers
+  const testClients = `SELECT id FROM clients WHERE name LIKE 'E2E %'`
+  await run('test_projects', `DELETE FROM projects WHERE client_id IN (${testClients}) OR name LIKE 'E2E %'`)
+  await run('test_purchase_orders', `DELETE FROM purchase_orders WHERE client_id IN (${testClients}) OR po_number LIKE 'E2E-%'`)
+  await run('test_contracts', `DELETE FROM contracts WHERE client_id IN (${testClients}) OR title LIKE 'E2E %'`)
+  await run('test_clients', `DELETE FROM clients WHERE id IN (${testClients})`)
+  await run('test_employer_enquiries', `DELETE FROM employer_enquiries WHERE company LIKE 'E2E %'`)
+  await run('commercial_reminders', `DELETE FROM commercial_reminders WHERE (entity_type = 'contract' AND entity_id NOT IN (SELECT id FROM contracts)) OR (entity_type = 'purchase_order' AND entity_id NOT IN (SELECT id FROM purchase_orders)) OR (entity_type = 'project' AND entity_id NOT IN (SELECT id FROM projects))`)
   await run('test_entities', `DELETE FROM legal_entities WHERE code LIKE 'E2E%'`)
   await run('test_referrals', `DELETE FROM referral_links WHERE label LIKE 'E2E%'`)
   await run('orphan_resumes', `DELETE FROM resumes WHERE application_id IS NULL AND candidate_id NOT IN (SELECT id FROM candidates)`)

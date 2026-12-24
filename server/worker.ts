@@ -10,6 +10,7 @@ import { reconcileDrive, uploadResumeToDrive } from './services/talent/driveConn
 import { importItem, runImportBatch } from './services/talent/imports.js'
 import { deleteCandidatePermanently, runTalentMaintenance } from './services/talent/lifecycle.js'
 import { processSubmission } from './services/talent/processing.js'
+import { runCommercialReminders } from './services/clients/reminders.js'
 import { evaluateApplication, processApplication, sendReminder, syncCalendar } from './services/workflow.js'
 
 /** Registers every background job handler. Handlers are idempotent (see services/queue.ts). */
@@ -42,14 +43,17 @@ export function createWorker(ctx: AppContext, log: (m: string) => void) {
     // Talent Data Bank lifecycle: audited permanent deletion; daily retention housekeeping (archives only)
     delete_candidate: (p) => deleteCandidatePermanently(ctx.db, ctx.config, ctx.storage, { candidateId: String(p.candidateId), requestedBy: (p.requestedBy as string | undefined) ?? null, reason: String(p.reason ?? ''), reference: (p.reference as string | undefined) ?? null }),
     talent_maintenance: () => runTalentMaintenance(ctx.db, ctx.config),
+    // Workforce 360: expiring contracts / POs / projects → notifications (one per milestone)
+    commercial_reminders: () => runCommercialReminders(ctx.db),
   }
   // a model call may legitimately take AI_TIMEOUT_MS; only reclaim a 'running' job well after that
   const worker = new Worker(ctx.db, handlers, 2000, log, Math.ceil(ctx.config.AI_TIMEOUT_MS / 60_000) + 5)
   // scheduled sourcing: one idempotent tick per quarter hour (the key dedupes across restarts and instances)
   const tick = () => enqueue(ctx.db, 'sourcing_scheduler', {}, { idempotencyKey: `sourcing_scheduler:${new Date().toISOString().slice(0, 13)}:${Math.floor(new Date().getUTCMinutes() / 15)}`, maxAttempts: 1 }).catch((e) => log(`scheduler enqueue failed: ${(e as Error).message}`))
   // talent retention housekeeping: once per UTC day (idempotent key), first run shortly after boot
+  const reminders = () => enqueue(ctx.db, 'commercial_reminders', {}, { idempotencyKey: `commercial_reminders:${new Date().toISOString().slice(0, 10)}`, maxAttempts: 2 }).catch((e) => log(`reminders enqueue failed: ${(e as Error).message}`))
   const maintenance = () => enqueue(ctx.db, 'talent_maintenance', {}, { idempotencyKey: `talent_maintenance:${new Date().toISOString().slice(0, 10)}`, maxAttempts: 2 }).catch((e) => log(`maintenance enqueue failed: ${(e as Error).message}`))
   const origStart = worker.start.bind(worker)
-  worker.start = () => { origStart(); void tick(); setInterval(tick, 15 * 60_000).unref(); setTimeout(() => void maintenance(), 60_000).unref(); setInterval(maintenance, 6 * 60 * 60_000).unref() }
+  worker.start = () => { origStart(); void tick(); setInterval(tick, 15 * 60_000).unref(); setTimeout(() => void maintenance(), 60_000).unref(); setInterval(maintenance, 6 * 60 * 60_000).unref(); setTimeout(() => void reminders(), 90_000).unref(); setInterval(reminders, 6 * 60 * 60_000).unref() }
   return worker
 }

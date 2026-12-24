@@ -179,3 +179,35 @@ All routes below also require the **`attribution` module** to be on (`PUT /featu
 | POST | `/applications/:id/interview-questions` | `interviews.notes` | 201 draft `{ id, model, questions[{ question, intent, dimension, evidence }], generated_by_name, created_at }` |
 
 Side effects on existing endpoints: `POST /pipeline/:id/move` and `POST /applications/:id/status` to `hired` create the placement and return `placementId`; `POST /talent/imports/*` accept `sourcedBy` (uuid) in the options; the merge/undo endpoints move placements and history and keep the earliest first touch.
+
+## Admin — Workforce 360 Phase 3: clients, contracts, rate cards, purchase orders, projects (`/api/admin`, session required; 24 Dec 2026)
+
+Client routes require the **`clients` module**, project routes the **`projects` module** (403 "module is switched off" otherwise). Contracts, purchase orders and projects are anchored to a GCC legal entity and filtered by the caller's entity scope (`user_entity_scopes`; empty scope = unrestricted): a record outside the scope is a 404, creating under an out-of-scope entity is a 404 too. Client master records are not scoped. Money is returned as integer minor units (`*_minor`, text) with an ISO-4217 `currency`; inputs take decimal strings (`"12500.50"`).
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/clients?q&status&page&limit` | `clients.view` | `{ items, total }`; rows carry `entities, contacts, active_contracts, open_projects, open_requirements` counts and `owner_name` |
+| GET | `/clients/options` | `clients.view` | `{ items: [{ id, name, reference, status, currency }] }` for pickers |
+| GET | `/clients/outlook` | `clients.view` | next 60 days: `{ contracts[], purchaseOrders[], projects[] }` ending or over their PO alert threshold (scoped) |
+| POST | `/clients/reminders/run` | `contracts.manage` | runs the commercial reminder sweep now → `{ sent, checked }`; the worker also runs it daily (`commercial_reminders` job) |
+| POST | `/clients` | `clients.manage` | `{ name, corporateGroup?, industry?, region?, country? (ISO-2), state?, city?, billingAddress?, website?, taxId?, registrationNo?, paymentTermsDays=30, currency=INR, status=active, ownerId?, notes? }` → 201 `GCC-CLI-` reference; 409 on a duplicate name (case-insensitive) |
+| POST | `/clients/from-enquiry/:id` | `clients.manage` | converts an `employer_enquiries` row into a `prospect` client with its primary `authorized` contact, marks the enquiry `in_progress`; 409 if already converted |
+| GET / PUT | `/clients/:id` | `clients.view` / `clients.manage` | detail = client + `entities[]` + `contacts[]`; PUT takes the full client body |
+| POST / PUT | `/clients/:id/entities`, `/clients/:id/entities/:entityId` | `clients.manage` | regional/billing entity `{ name, country?, state?, city?, address?, taxId?, registrationNo?, currency?, isBillingDefault, isActive }` |
+| POST / PUT | `/clients/:id/contacts`, `/clients/:id/contacts/:contactId` | `clients.manage` | `{ clientEntityId?, name, title?, email?, phone?, roles[] ⊂ authorized/billing/hiring_manager/timesheet_approver/executive, isPrimary, isActive }` |
+| GET | `/contracts?clientId&status&kind&expiringDays&page&limit` | `clients.view` | scoped list with client / legal-entity / parent names and `active_rate_cards, open_pos, children` counts |
+| POST | `/contracts` | `contracts.manage` | `{ clientId, clientEntityId?, legalEntityId, parentId?, kind msa/sow/amendment/nda/other, title, externalReference?, status=draft, engagementType?, startDate?, endDate?, autoRenew=false, renewalNoticeDays=60, currency, paymentTermsDays?, billingCycle?, timesheetRequired=true, leaveBillable=false, overtimePolicy?, placementFeePercent?, placementFee? (decimal), guaranteeDays?, commercialTerms?, notes? }` → 201 `GCC-CON-` reference; 400 if the end date precedes the start |
+| GET | `/contracts/:id` | `clients.view` | contract + `rateCards[]` (each with `lines[]`) + `purchaseOrders[]` |
+| PATCH | `/contracts/:id` | `contracts.manage` | partial; once the status is not `draft`, the commercial fields (`currency, engagementType, paymentTermsDays, billingCycle, timesheetRequired, leaveBillable, overtimePolicy, placementFeePercent, placementFee, guaranteeDays, commercialTerms, clientId, legalEntityId, kind`) are frozen → 409 "Record an amendment instead" |
+| POST | `/contracts/:id/rate-cards` | `contracts.manage` | `{ name, effectiveFrom, currency?, notes?, lines[{ roleTitle, level?, location?, unit hour/day/month/milestone/placement, billRate, costRate?, overtimeMultiplier?, notes? }] }` → next version; the previous active card becomes `superseded` with `effective_to = effectiveFrom − 1 day`; 400 if `effectiveFrom` is not after the current card |
+| GET | `/contracts/:id/rate?role&on` | `clients.view` | `{ rate }` — the line for the role (case-insensitive) from the card effective on `on` (default today), or `null` |
+| GET | `/purchase-orders?clientId&contractId&status&page&limit` | `clients.view` | scoped through the linked contract |
+| POST | `/purchase-orders` | `contracts.manage` | `{ clientId, contractId?, poNumber, amount (decimal), currency, startDate?, endDate?, status=open, alertThresholdPercent=80, notes? }`; 409 on a duplicate PO number for the client |
+| PATCH | `/purchase-orders/:id` | `contracts.manage` | `{ status?, startDate?, endDate?, alertThresholdPercent?, notes? }` — amount and currency are frozen |
+| GET | `/projects?q&clientId&status&managerId=me|uuid&page&limit` | `projects.view` | scoped list with client, entity, contract, PO and manager names and `open_requirements` |
+| GET | `/projects/options` | `projects.view` | `{ items: [{ id, name, reference, client_id, status }] }` for pickers |
+| POST | `/projects` | `projects.manage` | `{ name, clientId, clientEntityId?, legalEntityId, contractId?, purchaseOrderId?, projectManagerId?, region?, country?, state?, city?, workLocation?, workMode?, engagementType, currency, holidayCalendar?, startDate?, endDate?, status=planned, notes? }` → 201 `GCC-PRJ-` reference; the client entity, contract and PO must belong to the client (400); 409 on a second open project with the same name for the client |
+| GET / PATCH | `/projects/:id` | `projects.view` / `projects.manage` | partial patch with the same link checks |
+
+Side effects on existing endpoints: `POST/PUT /jobs` accept `clientId` and `projectId` (nullable uuids) and the admin job rows return `client_id` / `project_id`; `open_requirements` on clients and projects counts their `published` jobs. Notifications of type `commercial` are raised by the reminder sweep (contract renewal notice / 60 / 30 / 7 days / expired; PO threshold / expiry; project expiry), once per milestone per record.
+

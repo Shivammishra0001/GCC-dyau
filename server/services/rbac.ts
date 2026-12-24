@@ -58,6 +58,11 @@ export const permissions = {
   'attribution.view': [...INTERNAL],                       // who sourced a candidate, referral links, placements (read)
   'attribution.correct': [...HR],                          // audited ownership corrections
   'placements.manage': [...RECRUITING],                    // record and edit placements and credit splits
+  'clients.view': [...INTERNAL],                           // client master, contacts, contracts, POs (read; commercial figures hidden from non-finance roles in the UI)
+  'clients.manage': [...ADMINS, 'hr_manager', 'operations_manager', 'finance_manager'],
+  'contracts.manage': [...ADMINS, 'operations_manager', 'finance_manager'],   // contracts, rate cards, purchase orders
+  'projects.view': [...INTERNAL],
+  'projects.manage': [...ADMINS, 'hr_manager', 'operations_manager', 'project_manager'],
 } as const satisfies Record<string, readonly Role[]>
 export type Permission = keyof typeof permissions
 

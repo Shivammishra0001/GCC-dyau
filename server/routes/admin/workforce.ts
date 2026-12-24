@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import type { AppContext } from '../../context.js'
 import { validate, wrap } from '../../lib/http.js'
+import { patchSchema } from '../../lib/zod.js'
 import { listFeatures, requireFeature, setFeature } from '../../services/features.js'
 import { hrOverview } from '../../services/hr/overview.js'
 import { createLegalEntity, legalEntityInput, listLegalEntities, setUserScopes, updateLegalEntity } from '../../services/org.js'
@@ -28,7 +29,7 @@ export function workforceRoutes(ctx: AppContext) {
     res.json({ items: await listLegalEntities(ctx.db, { includeInactive: (req.query as { all?: string }).all === 'true' }) })
   }))
   r.post('/org/entities', requirePermission('org.manage'), validate(legalEntityInput), wrap(async (req, res) => res.status(201).json(await createLegalEntity(ctx.db, req.body, me(req)))))
-  r.patch('/org/entities/:id', requirePermission('org.manage'), validate(uuid, 'params'), validate(legalEntityInput.partial()), wrap(async (req, res) => {
+  r.patch('/org/entities/:id', requirePermission('org.manage'), validate(uuid, 'params'), validate(patchSchema(legalEntityInput)), wrap(async (req, res) => {
     res.json(await updateLegalEntity(ctx.db, req.params.id as string, req.body, me(req)))
   }))
   r.put('/org/users/:id/scopes', requirePermission('org.manage'), validate(uuid, 'params'), validate(z.object({ entityIds: z.array(z.string().uuid()).max(100) })), wrap(async (req, res) => {

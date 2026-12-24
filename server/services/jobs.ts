@@ -22,6 +22,8 @@ export const jobInput = z.object({
   minExperienceYears: z.number().min(0).max(50).optional().nullable(),
   vacancies: z.number().int().min(1).max(999).default(1),
   assignedRecruiterId: z.string().uuid().optional().nullable(),
+  clientId: z.string().uuid().optional().nullable(),
+  projectId: z.string().uuid().optional().nullable(),
   scoringWeights: z.object({ mandatorySkills: z.number().min(0).max(1), experience: z.number().min(0).max(1), preferredSkills: z.number().min(0).max(1), projects: z.number().min(0).max(1), certifications: z.number().min(0).max(1) }).optional().nullable(),
   aiScreeningEnabled: z.boolean().default(true),
   // --- company, structured salary, requirements (populated by JD extraction or by hand) ---
@@ -50,7 +52,7 @@ export const jobStatuses = ['draft', 'published', 'paused', 'closed', 'archived'
 export type JobStatus = (typeof jobStatuses)[number]
 
 const richCols = `company_name, company_description, company_website, company_location, work_mode, salary_min, salary_max, salary_currency, salary_period, salary_notes, max_experience_years, education, certifications, languages, benefits, technologies, highlights, urgent, source_document_public`
-const cols = `id, slug, title, location, country, category, employment_type, salary_range, summary, description, status, published_at, closes_at, created_at, updated_at, department, responsibilities, required_skills, preferred_skills, min_experience_years, vacancies, assigned_recruiter_id, scoring_weights, ai_screening_enabled, source_document_id, reviewed_by, reviewed_at, ${richCols}`
+const cols = `id, slug, title, location, country, category, employment_type, salary_range, summary, description, status, published_at, closes_at, created_at, updated_at, department, responsibilities, required_skills, preferred_skills, min_experience_years, vacancies, assigned_recruiter_id, scoring_weights, ai_screening_enabled, source_document_id, reviewed_by, reviewed_at, client_id, project_id, ${richCols}`
 
 export type AdminJobFilter = { status?: JobStatus; q?: string; extraction?: 'failed' | 'completed' | 'processing' | 'sourced'; limit: number; offset: number }
 /** Admin list: paged, searchable, with application counts and the linked JD document's extraction state. */
@@ -127,7 +129,7 @@ async function uniqueSlug(db: Queryable, title: string, excludeId?: string) {
 /** Column ← input pairs shared by create and update so the two can never drift apart. */
 const writable = (i: JobInput): [string, unknown][] => [
   ['title', i.title], ['location', i.location], ['country', i.country], ['category', i.category ?? null], ['employment_type', i.employmentType], ['salary_range', i.salaryRange ?? null], ['summary', i.summary ?? null], ['description', i.description], ['closes_at', i.closesAt ?? null],
-  ['department', i.department ?? null], ['responsibilities', i.responsibilities ?? null], ['required_skills', i.requiredSkills], ['preferred_skills', i.preferredSkills], ['min_experience_years', i.minExperienceYears ?? null], ['vacancies', i.vacancies], ['assigned_recruiter_id', i.assignedRecruiterId ?? null], ['scoring_weights', i.scoringWeights ? JSON.stringify(i.scoringWeights) : null], ['ai_screening_enabled', i.aiScreeningEnabled],
+  ['department', i.department ?? null], ['responsibilities', i.responsibilities ?? null], ['required_skills', i.requiredSkills], ['preferred_skills', i.preferredSkills], ['min_experience_years', i.minExperienceYears ?? null], ['vacancies', i.vacancies], ['assigned_recruiter_id', i.assignedRecruiterId ?? null], ['client_id', i.clientId ?? null], ['project_id', i.projectId ?? null], ['scoring_weights', i.scoringWeights ? JSON.stringify(i.scoringWeights) : null], ['ai_screening_enabled', i.aiScreeningEnabled],
   ['company_name', i.companyName ?? null], ['company_description', i.companyDescription ?? null], ['company_website', i.companyWebsite ?? null], ['company_location', i.companyLocation ?? null], ['work_mode', i.workMode ?? null],
   ['salary_min', i.salaryMin ?? null], ['salary_max', i.salaryMax ?? null], ['salary_currency', i.salaryCurrency ? i.salaryCurrency.toUpperCase() : null], ['salary_period', i.salaryPeriod ?? null], ['salary_notes', i.salaryNotes ?? null], ['max_experience_years', i.maxExperienceYears ?? null],
   ['education', i.education], ['certifications', i.certifications], ['languages', i.languages], ['benefits', i.benefits], ['technologies', i.technologies], ['highlights', i.highlights], ['urgent', i.urgent], ['source_document_public', i.sourceDocumentPublic],

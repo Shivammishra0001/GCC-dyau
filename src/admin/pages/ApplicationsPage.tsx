@@ -1,8 +1,8 @@
 import { Eye } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '../../lib/api'
-import { admin, appStatuses, fmtBytes, fmtDate, roundLabels, stageLabels, type AppStatus, type Enquiry } from '../api'
+import { admin, appStatuses, fmtBytes, fmtDate, hasRole, roundLabels, stageLabels, type AppStatus, type Enquiry } from '../api'
 import { useAdminAuth } from '../auth'
 import { ScheduleInterviewModal } from '../components/InterviewForm'
 import { ResumeViewer } from '../components/ResumeViewer'
@@ -85,9 +85,16 @@ function EnquiryList({ kind }: { kind: 'contact' | 'employer' }) {
   const { data, error, reload } = useAsync(() => admin.enquiries(kind, status || undefined), [kind, status])
   const [viewing, setViewing] = useState<{ id: string; original_filename: string; mime_type: string; size_bytes: number } | null>(null)
   const setSt = (e: Enquiry, s: Enquiry['status']) => admin.setEnquiryStatus(kind, e.id, s).then(reload)
+  const nav = useNavigate()
+  const { user } = useAdminAuth()
+  const clientsOn = useFeature('clients')
+  const canClients = hasRole(user, 'super_admin', 'admin', 'hr_manager', 'operations_manager', 'finance_manager')
+  const [convertErr, setConvertErr] = useState<string | null>(null)
+  const convert = async (e: Enquiry) => { try { const c = await admin.createClientFromEnquiry(e.id); nav(`/admin/clients/${c.id}`) } catch (x) { setConvertErr(x instanceof ApiError ? x.message : String(x)) } }
   return (
     <Card action={<Sel value={status} onChange={(e) => setStatus(e.target.value)} className="!min-h-8 !w-auto text-xs"><option value="">All</option><option value="new">New</option><option value="in_progress">In progress</option><option value="closed">Closed</option></Sel>}>
       {error && <Alert>{error}</Alert>}
+      {convertErr && <Alert>{convertErr}</Alert>}
       <Table head={kind === 'contact' ? ['From', 'Message', 'CV', 'Status', 'Received'] : ['Company', 'Brief', 'Contact', 'Status', 'Received']} empty="No enquiries.">
         {(data ?? []).map((e) => (
           <tr key={e.id} className="hover:bg-offwhite">
@@ -101,7 +108,7 @@ function EnquiryList({ kind }: { kind: 'contact' | 'employer' }) {
               <>
                 <Td><span className="font-semibold">{e.company}</span><div className="text-xs text-stone">{e.name}</div></Td>
                 <Td className="max-w-md"><div className="font-medium">{e.roles}</div>{e.details && <div className="whitespace-pre-line text-xs text-stone">{e.details}</div>}{e.location && <div className="text-xs text-mist">{e.location}</div>}</Td>
-                <Td className="text-xs"><a href={`mailto:${e.email}`} className="underline">{e.email}</a>{e.phone && <div>{e.phone}</div>}</Td>
+                <Td className="text-xs"><a href={`mailto:${e.email}`} className="underline">{e.email}</a>{e.phone && <div>{e.phone}</div>}{clientsOn && canClients && <div className="mt-1"><Btn size="sm" variant="ghost" onClick={() => convert(e)}>Convert to client</Btn></div>}</Td>
               </>
             )}
             <Td><Sel value={e.status} onChange={(ev) => setSt(e, ev.target.value as Enquiry['status'])} className="!min-h-8 text-xs"><option value="new">New</option><option value="in_progress">In progress</option><option value="closed">Closed</option></Sel></Td>

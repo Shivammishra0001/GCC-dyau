@@ -567,6 +567,97 @@ if (aiLive) {
 } else {
   assert((await api(`/api/admin/talent/candidates/${talentCid}/summary`, { method: 'POST' })).status === 400, 'without a model the AI draft is refused with a clear message (never faked)')
 }
+// ---- Workforce 360 Phase 3: clients, regional entities, contacts, contracts, rate cards, purchase orders, projects, reminders ----
+cookie = superCookie
+const json = (body: unknown, method = 'POST') => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+const plusDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+await api('/api/admin/features/clients', json({ enabled: false }, 'PUT'))
+assert((await api('/api/admin/clients')).status === 403, 'clients API is dark while the module is off')
+assert((await api('/api/admin/features/clients', json({ enabled: true }, 'PUT'))).status === 200 && (await api('/api/admin/features/projects', json({ enabled: true }, 'PUT'))).status === 200, 'clients and projects modules switched on')
+// an employer enquiry from the public site becomes a prospect client with its primary contact
+r = await fetch(base + '/api/employer-enquiries', json({ name: 'E2E Hiring Lead', company: `E2E Petrochem ${stamp}`, email: `hiring-${stamp}@example.com`, phone: '+971500000000', location: 'Abu Dhabi', roles: 'Process engineers, 3 roles', details: 'Q1 ramp-up' }))
+const enq = await j(r) as { id: string }
+assert(r.status === 201, 'employer enquiry submitted from the public site')
+r = await api(`/api/admin/clients/from-enquiry/${enq.id}`, { method: 'POST' })
+type ClientT = { id: string; reference: string; name: string; status: string; currency: string; payment_terms_days: number; entities: { id: string; name: string }[]; contacts: { name: string; email: string; is_primary: boolean; roles: string[] }[]; active_contracts: number; open_projects: number; open_requirements: number }
+const client = await j(r) as ClientT
+assert(r.status === 201 && /^GCC-CLI-\d{6}$/.test(client.reference) && client.status === 'prospect' && client.contacts[0]?.is_primary && client.contacts[0].email === `hiring-${stamp}@example.com`, `enquiry converted to client ${client.reference} with its primary contact`)
+assert((await api(`/api/admin/clients/from-enquiry/${enq.id}`, { method: 'POST' })).status === 409, 'converting the same enquiry twice is refused')
+assert((await api('/api/admin/clients', json({ name: `e2e petrochem ${stamp}`, currency: 'AED' }))).status === 409, 'duplicate client names are refused case-insensitively')
+r = await api(`/api/admin/clients/${client.id}`, json({ name: client.name, industry: 'Oil & gas', country: 'ae', city: 'Abu Dhabi', paymentTermsDays: 45, currency: 'aed', status: 'active', taxId: '100123456700003' }, 'PUT'))
+const client2 = await j(r) as ClientT & { country: string; tax_id: string }
+assert(r.status === 200 && client2.status === 'active' && client2.country === 'AE' && client2.currency === 'AED' && client2.payment_terms_days === 45, 'client profile updated with normalised country and currency')
+r = await api(`/api/admin/clients/${client.id}/entities`, json({ name: 'E2E Petrochem KSA', country: 'sa', city: 'Dammam', currency: 'SAR', isBillingDefault: true }))
+const cEnt = await j(r) as { id: string; country: string; is_billing_default: boolean }
+assert(r.status === 201 && cEnt.country === 'SA' && cEnt.is_billing_default, 'regional client entity added as billing default')
+r = await api(`/api/admin/clients/${client.id}/contacts`, json({ name: 'E2E Billing Contact', email: `ap-${stamp}@example.com`, roles: ['billing', 'authorized'], clientEntityId: cEnt.id }))
+assert(r.status === 201 && ((await j(r)) as { roles: string[] }).roles.includes('billing'), 'billing contact added to the regional entity')
+assert((await api(`/api/admin/clients/${client.id}/contacts`, json({ name: 'E2E Bad Role', roles: ['ceo'] }))).status === 400, 'unknown contact roles are refused')
+const cDetail = await (await api(`/api/admin/clients/${client.id}`)).json() as ClientT
+assert(cDetail.entities.length === 1 && cDetail.contacts.length === 2, 'client detail lists entities and contacts')
+// contracts: frozen commercial terms once active, effective-dated rate cards, purchase orders
+type ContractT = { id: string; reference: string; status: string; end_date: string | null; placement_fee_minor: string | null; currency: string; legal_entity_code: string; timesheet_required: boolean; rateCards: { version: number; status: string; effective_from: string; effective_to: string | null; lines: { bill_rate_minor: string }[] }[]; purchaseOrders: { po_number: string }[] }
+r = await api('/api/admin/contracts', json({ clientId: client.id, clientEntityId: cEnt.id, legalEntityId: entity.id, kind: 'msa', title: 'E2E Master Services Agreement', status: 'active', engagementType: 'contract_staffing', startDate: plusDays(-30), endDate: plusDays(40), renewalNoticeDays: 60, currency: 'AED', paymentTermsDays: 45, billingCycle: 'monthly', placementFee: '12500.50', guaranteeDays: 90 }))
+const msa = await j(r) as ContractT
+assert(r.status === 201 && /^GCC-CON-\d{6}$/.test(msa.reference) && msa.placement_fee_minor === '1250050' && msa.end_date === plusDays(40) && msa.legal_entity_code === entity.code, `contract ${msa.reference} created; fee stored in minor units, dates kept exactly`)
+assert((await api('/api/admin/contracts', json({ clientId: client.id, legalEntityId: entity.id, kind: 'sow', title: 'E2E Bad Dates', currency: 'AED', startDate: '2026-06-01', endDate: '2026-05-01' }))).status === 400, 'a contract ending before it starts is refused')
+assert((await api(`/api/admin/contracts/${msa.id}`, json({ currency: 'USD' }, 'PATCH'))).status === 409, 'commercial terms of an active contract are frozen (amendment required)')
+r = await api(`/api/admin/contracts/${msa.id}`, json({ notes: 'renewal call booked' }, 'PATCH'))
+const msa2 = await j(r) as ContractT
+assert(r.status === 200 && msa2.status === 'active' && msa2.end_date === msa.end_date && msa2.timesheet_required === true, 'a notes-only patch leaves status, dates and flags untouched')
+r = await api('/api/admin/contracts', json({ clientId: client.id, legalEntityId: entity.id, parentId: msa.id, kind: 'amendment', title: 'E2E Amendment 1 — rates', status: 'active', currency: 'AED', startDate: plusDays(0) }))
+assert(r.status === 201 && ((await j(r)) as { parent_reference: string }).parent_reference === msa.reference, 'amendment recorded under the MSA')
+r = await api(`/api/admin/contracts/${msa.id}/rate-cards`, json({ name: 'E2E 2026 rates', effectiveFrom: '2026-01-01', lines: [{ roleTitle: 'Process Engineer', unit: 'month', billRate: '18000.00', costRate: '12000.00' }, { roleTitle: 'Welder', unit: 'hour', billRate: '45.50', overtimeMultiplier: 1.5 }] }))
+assert(r.status === 201 && ((await j(r)) as ContractT).rateCards[0].lines[0].bill_rate_minor === '1800000', 'rate card v1 published with rates in minor units')
+r = await api(`/api/admin/contracts/${msa.id}/rate-cards`, json({ name: 'E2E 2027 rates', effectiveFrom: '2027-01-01', lines: [{ roleTitle: 'Process Engineer', unit: 'month', billRate: '19000.00' }] }))
+const withCards = await j(r) as ContractT
+const v1 = withCards.rateCards.find((c) => c.version === 1)!; const v2 = withCards.rateCards.find((c) => c.version === 2)!
+assert(r.status === 201 && v1.status === 'superseded' && v1.effective_to === '2026-12-31' && v2.status === 'active' && v2.effective_to === null, 'rate card v2 supersedes v1 from its effective date; v1 history is kept')
+assert((await api(`/api/admin/contracts/${msa.id}/rate-cards`, json({ name: 'E2E backdated', effectiveFrom: '2026-06-01', lines: [{ roleTitle: 'X', unit: 'hour', billRate: '1' }] }))).status === 400, 'a rate card cannot start before the current one')
+assert(((await (await api(`/api/admin/contracts/${msa.id}/rate?role=Process%20Engineer&on=2026-06-01`)).json()) as { rate: { bill_rate_minor: string } }).rate.bill_rate_minor === '1800000', 'effective rate on 2026-06-01 comes from v1')
+assert(((await (await api(`/api/admin/contracts/${msa.id}/rate?role=process%20engineer&on=2027-03-01`)).json()) as { rate: { bill_rate_minor: string } }).rate.bill_rate_minor === '1900000', 'effective rate on 2027-03-01 comes from v2 (role match is case-insensitive)')
+r = await api('/api/admin/purchase-orders', json({ clientId: client.id, contractId: msa.id, poNumber: `E2E-PO-${stamp}`, amount: '250000', currency: 'AED', endDate: plusDays(20) }))
+const po = await j(r) as { id: string; amount_minor: string; status: string }
+assert(r.status === 201 && po.amount_minor === '25000000' && po.status === 'open', 'purchase order recorded in minor units')
+assert((await api('/api/admin/purchase-orders', json({ clientId: client.id, poNumber: `E2E-PO-${stamp}`, amount: '1', currency: 'AED' }))).status === 409, 'duplicate PO number for the same client is refused')
+assert((await api(`/api/admin/purchase-orders/${po.id}`, json({ notes: 'approved by AP' }, 'PATCH'))).status === 200, 'PO notes updated')
+// projects: linked to client, contract and PO; anchored to a legal entity
+type ProjectT = { id: string; reference: string; status: string; contract_reference: string; po_number: string; open_requirements: number }
+r = await api('/api/admin/projects', json({ name: 'E2E Refinery Turnaround', clientId: client.id, clientEntityId: cEnt.id, legalEntityId: entity.id, contractId: msa.id, purchaseOrderId: po.id, projectManagerId: hr.id, engagementType: 'contract_staffing', currency: 'AED', country: 'ae', city: 'Ruwais', workMode: 'on_site', status: 'active', startDate: plusDays(-10), endDate: plusDays(5) }))
+const project = await j(r) as ProjectT
+assert(r.status === 201 && /^GCC-PRJ-\d{6}$/.test(project.reference) && project.contract_reference === msa.reference && project.po_number === `E2E-PO-${stamp}`, `project ${project.reference} created and linked to the MSA and PO`)
+assert((await api('/api/admin/projects', json({ name: 'E2E Refinery Turnaround', clientId: client.id, legalEntityId: entity.id, engagementType: 'hourly', currency: 'AED' }))).status === 409, 'a second open project with the same name for the client is refused')
+r = await api(`/api/admin/jobs/${job.id}`, json({ title: `E2E Senior Node.js Engineer ${stamp}`, location: 'Bengaluru', country: 'India', category: 'Technology', employmentType: 'permanent', summary: 'E2E test role (edited)', description: 'Build APIs with Node.js, TypeScript and PostgreSQL.', requiredSkills: ['Node.js', 'TypeScript', 'PostgreSQL'], preferredSkills: ['Docker', 'AWS'], minExperienceYears: 4, clientId: client.id, projectId: project.id }, 'PUT'))
+assert(r.status === 200 && ((await j(r)) as { client_id: string; project_id: string }).client_id === client.id, 'the e2e requirement is tagged with the client and project')
+const cAfter = await (await api(`/api/admin/clients/${client.id}`)).json() as ClientT
+assert(cAfter.active_contracts === 2 && cAfter.open_projects === 1, 'client counts reflect its live contracts and projects')
+assert(((await (await api(`/api/admin/projects?clientId=${client.id}`)).json()) as { items: ProjectT[] }).items.some((p) => p.id === project.id), 'projects list filters by client')
+// commercial reminders: once per milestone per day, never duplicated
+r = await api('/api/admin/clients/reminders/run', { method: 'POST' })
+const run1 = await j(r) as { sent: number }
+assert(r.status === 200 && run1.sent >= 3, `reminder sweep sent ${run1.sent} notifications (contract notice, PO and project expiry)`)
+assert(((await j(await api('/api/admin/clients/reminders/run', { method: 'POST' }))) as { sent: number }).sent === 0, 'a second sweep the same day sends nothing')
+const outlook = await (await api('/api/admin/clients/outlook')).json() as { contracts: { id: string }[]; purchaseOrders: { id: string }[]; projects: { id: string }[] }
+assert(outlook.contracts.some((x) => x.id === msa.id) && outlook.purchaseOrders.some((x) => x.id === po.id) && outlook.projects.some((x) => x.id === project.id), 'the 60-day outlook lists the contract, PO and project')
+// entity scoping: an operations manager scoped to another legal entity cannot see or create under this one
+r = await api('/api/admin/org/entities', json({ code: `E2E-B${String(stamp).slice(-4)}`, name: 'E2E Other Entity', country: 'AE', currency: 'AED' }))
+const otherEntity = await j(r) as { id: string }
+r = await api('/api/admin/team', json({ email: `ops-${stamp}@example.com`, name: 'E2E Operations Manager', role: 'operations_manager' }))
+const ops = await j(r) as { id: string; tempPassword: string }
+assert(r.status === 201 && (await api(`/api/admin/org/users/${ops.id}/scopes`, json({ entityIds: [otherEntity.id] }, 'PUT'))).status === 200, 'operations manager created and scoped to the other entity')
+cookie = ''
+r = await api('/api/admin/auth/login', json({ email: `ops-${stamp}@example.com`, password: ops.tempPassword }))
+assert(r.status === 200, 'operations manager signs in')
+assert((await api(`/api/admin/contracts/${msa.id}`)).status === 404, 'a contract outside their entity scope is not found')
+assert(!((await (await api(`/api/admin/contracts?clientId=${client.id}`)).json()) as { items: { id: string }[] }).items.some((x) => x.id === msa.id), 'nor listed')
+assert((await api(`/api/admin/projects/${project.id}`)).status === 404, 'the project is hidden too')
+assert((await api('/api/admin/contracts', json({ clientId: client.id, legalEntityId: entity.id, kind: 'sow', title: 'E2E Out of scope', currency: 'AED' }))).status === 404, 'and they cannot create a contract under an entity they are not scoped to')
+assert((await api('/api/admin/contracts', json({ clientId: client.id, legalEntityId: otherEntity.id, kind: 'sow', title: 'E2E In scope SOW', currency: 'AED' }))).status === 201, 'but can under their own entity')
+assert((await api(`/api/admin/clients/${client.id}`)).status === 200, 'client master records are not entity-scoped')
+await api('/api/admin/auth/logout', { method: 'POST' })
+cookie = superCookie
+await api(`/api/admin/team/${ops.id}`, json({ is_active: false }, 'PATCH'))
+cookie = hrCookieSaved
 await api(`/api/admin/team/${hr.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ is_active: false }) })
 await api(`/api/admin/team/${emp.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ is_active: false }) })
 
@@ -575,7 +666,7 @@ assert(report.conversion.hired >= 1 && report.perJob.some((x) => x.id === job.id
 await fetch(base + '/api/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: 'page_view', path: '/find-a-job' }) })
 const an = await (await api('/api/admin/analytics?days=1')).json() as { totals: { page_views: number } }
 assert(an.totals.page_views >= 1, 'analytics event recorded')
-const act = await (await api('/api/admin/activity?limit=100')).json() as { items: { action: string }[] }
+const act = { items: (await Promise.all([1, 2, 3].map(async (pg) => ((await (await api(`/api/admin/activity?limit=100&page=${pg}`)).json()) as { items: { action: string }[] }).items))).flat() } // the run now writes >100 log rows
 for (const a of ['application.submitted', 'job.published', 'job.paused', 'job.updated', 'sourcing.run_requested', 'sourcing.shortlisted', 'sourcing.contact_approved', 'sourcing.run_completed', 'integrations.settings_updated', 'integrations.settings_reset', 'integrations.synced', 'job_document.uploaded', 'job.draft_generated', 'job.extraction_applied', 'job.duplicated', 'application.stage_moved', 'screening.approved', 'resume.downloaded', 'interview.scheduled', 'interview.completed', 'team.member_created']) assert(act.items.some((x) => x.action === a), `activity log contains ${a}`)
 await api('/api/admin/auth/logout', { method: 'POST' })
 assert((await fetch(base + '/api/admin/auth/me', { headers: { cookie, 'x-requested-with': 'fetch' } })).status === 401, 'logout invalidates session')
