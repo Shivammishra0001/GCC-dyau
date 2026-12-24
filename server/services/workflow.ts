@@ -3,6 +3,7 @@ import { withTransaction, type Db, type Queryable } from '../db/pool.js'
 import { conflict, forbidden, notFound } from '../lib/errors.js'
 import type { ResumeStorage } from '../storage/index.js'
 import { logActivity } from './activity.js'
+import { ensurePlacementForHire } from './attribution/attribution.js'
 import type { ApplicationStatus } from './applications.js'
 import { queueEmail } from './email.js'
 import { extractText, getExtraction, heuristicStructure, saveExtraction, type Structured } from './extraction.js'
@@ -57,7 +58,9 @@ export async function moveStage(pool: Db, id: string, to: ApplicationStatus, adm
     await tx.query('UPDATE applications SET status = $2::application_status, status_changed_at = now() WHERE id = $1', [id, to])
     await tx.query('INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note) VALUES ($1,$2::application_status,$3::application_status,$4,$5)', [id, from, to, adminId, note ?? null])
     await logActivity(tx, { actorType: 'admin', actorId: adminId, action: 'application.stage_moved', entityType: 'application', entityId: id, details: { from, to } })
-    return { status: to }
+    // a hire creates the placement record that carries sourcing/closing credit (BUSINESS_RULES R2.3); idempotent
+    const placementId = to === 'hired' ? await ensurePlacementForHire(tx, id, adminId) : null
+    return { status: to, placementId }
   })
 }
 

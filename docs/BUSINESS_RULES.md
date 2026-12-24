@@ -9,12 +9,16 @@ Deterministic rules the application enforces. Items marked **OWNER INPUT REQUIRE
 - R1.4 Deactivating a user ends their sessions immediately and preserves their history (attribution, approvals, audit).
 
 ## R2 Candidate attribution (Phase 2)
-- R2.1 The first recruiter recorded on a candidate is the **original sourcer**; the record is immutable except through an audited ownership correction by `hr_manager`/`admin`.
-- R2.2 Website and referral-link submissions set the channel (`website`, `referral:<recruiter>`, `job_application`, `import`, `sourcing:<source>`); uploads by staff set `uploaded_by`.
-- R2.3 Current assigned recruiter may change freely; it never changes the original sourcer.
-- R2.4 A placement creates a `placements` row with `sourcing_recruiter_id` and `closing_recruiter_id`; both can be the same person.
-- R2.5 Duplicate candidates are merged only through the existing duplicate review; the surviving record keeps the **earliest** sourcing attribution; no second credit is created.
+- R2.1 **First touch wins.** The first intake of a candidate fixes `candidates.acquisition_channel`, `sourced_at` and, when a recruiter brought the person in, `sourced_by` (the **original sourcer**). Later intakes of the same person (another application, a CV update, an import, a second referral) never change these. The only way to change `sourced_by` is an audited correction by `hr_manager`/`admin` with a reason of at least 5 characters (`attribution_history.kind = correction`). Built 24 Dec 2026.
+- R2.2 Channels: `job_application` (job form), `website` (Submit-your-CV portal), `referral` (recruiter referral link; `referral_link_id` kept), `recruiter_upload` (staff upload from Talent Search; sourcer = uploader), `import` (bulk import; sourcer = the recruiter chosen under "Credit sourcing to", otherwise none), `enquiry`, `sourcing:<source>`, `legacy` (records that pre-date the rule; backfilled from the old `source` column with `sourced_at = created_at`).
+- R2.3 The **current assigned recruiter** (`assigned_recruiter_id`) may change freely (`kind = reassignment`); it never changes the original sourcer.
+- R2.4 Marking an application `hired` creates one `placements` row per application (idempotent; cancelled placements do not block a new one). `sourcing_recruiter_id` is a **frozen copy** of `candidates.sourced_by` at that moment; `closing_recruiter_id` is the application's assigned recruiter, else the acting user; both can be the same person. The default credit split is 50/50 and is **a starting point, not a payout rule** — Phase 8 incentives read it; changing a split or either recruiter needs a reason and is logged. Engagement type is derived from the job's employment type (`contract`/`interim` → `contract_staffing`, otherwise `permanent`) and can be corrected.
+- R2.5 Duplicate candidates are merged only through the existing duplicate review; the surviving record keeps the **earliest** first touch (channel, time, sourcer, referral link); the change is recorded as `kind = merge` and undo restores the previous values. Placements and attribution history move with the merge and back on undo. No second credit is created.
 - R2.6 Similar names never merge automatically (existing rule).
+- R2.7 Referral links are personal: a recruiter manages their own, HR/admins see everyone's. A deactivated or expired link still **accepts** the CV (the candidate is never turned away) but gives no credit; a repeat submission by the same person does not count as a new use.
+- R2.8 A recruiter upload needs the recruiter to confirm the candidate agreed to be represented; that confirmation is stored as the submission's consent record and no confirmation/update-link email is sent to the candidate.
+
+**OWNER INPUT REQUIRED:** the default 50/50 split and whether a "guarantee period" status should block incentive payout (see R8 incentives) — placeholders are editable, nothing pays out in Phase 2.
 
 ## R3 Engagement models (Phase 3/4)
 `permanent, contract_staffing, staff_augmentation, hourly, daily, fixed_monthly, managed_services, milestone`. Permanent placements never create payroll; they create a placement-fee billing event. Contract models connect assignment → timesheet → payroll and billing.

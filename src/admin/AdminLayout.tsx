@@ -1,10 +1,11 @@
-import { Activity, BarChart3, Bell, Briefcase, Building2, Landmark, CalendarDays, Copy, Database, FileText, FolderInput, Inbox, KanbanSquare, LayoutDashboard, LogOut, Mail, Menu, Plug, Radar, Search, Settings, Sparkles, Target, UserCog, Users, Workflow, X } from 'lucide-react'
+import { Activity, BarChart3, Bell, Briefcase, Building2, Landmark, CalendarDays, Copy, Database, FileText, FolderInput, Inbox, KanbanSquare, LayoutDashboard, LogOut, Mail, Menu, Plug, Radar, Search, Settings, Sparkles, Target, UserCog, Users, Workflow, X, Handshake, Link2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { Logo } from '../components/brand/Logo'
 import { cn } from '../lib/cn'
 import { admin, type FeatureKey, type Role } from './api'
 import { useAdminAuth } from './auth'
+import { useFeatures } from './features'
 
 type NavItem = { to: string; label: string; icon: typeof LayoutDashboard; roles?: Role[]; feature?: FeatureKey }
 const ALL: Role[] = ['super_admin', 'admin', 'recruiter', 'interviewer', 'viewer', 'hr_manager', 'operations_manager', 'project_manager', 'finance_manager', 'finance_executive']
@@ -34,6 +35,8 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
     { to: '/admin/talent/match', label: 'Match to Job', icon: Target, roles: ALL },
     { to: '/admin/talent/duplicates', label: 'Duplicates', icon: Copy, roles: ALL },
     { to: '/admin/talent/imports', label: 'Bulk Import', icon: FolderInput, roles: STAFF },
+    { to: '/admin/placements', label: 'Placements', icon: Handshake, roles: [...STAFF, 'viewer', 'operations_manager', 'finance_manager'], feature: 'attribution' },
+    { to: '/admin/referrals', label: 'Referral Links', icon: Link2, roles: STAFF, feature: 'attribution' },
   ] },
   { title: 'AI & Automation', items: [
     { to: '/admin/screening', label: 'AI Resume Screening', icon: Sparkles, roles: [...STAFF, 'viewer'] },
@@ -63,8 +66,7 @@ export function AdminLayout() {
   const setOpen = (v: boolean) => setOpenAt(v ? location.key : null)
   const [notif, setNotif] = useState<{ unread: number; items: { id: string; title: string; body: string | null; link: string | null; created_at: string; read_at: string | null }[] }>({ unread: 0, items: [] })
   const [showNotif, setShowNotif] = useState(false)
-  const [features, setFeatures] = useState<Partial<Record<FeatureKey, boolean>>>({})
-  useEffect(() => { admin.features().then((items) => setFeatures(Object.fromEntries(items.map((f) => [f.key, f.enabled])))).catch(() => {}) }, [])
+  const features = useFeatures()
 
   useEffect(() => {
     const load = () => admin.notifications().then(setNotif).catch(() => {})

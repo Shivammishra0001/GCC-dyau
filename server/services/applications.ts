@@ -7,6 +7,7 @@ import { logActivity } from './activity.js'
 import { getPublishedJob } from './jobs.js'
 import { notify } from './notifications.js'
 import { storeResume } from './resumes.js'
+import { recordFirstTouch, type FirstTouch } from './attribution/attribution.js'
 
 export const applicationInput = z.object({
   fullName: z.string().trim().min(2).max(120),
@@ -23,7 +24,7 @@ export type ApplicationInput = z.infer<typeof applicationInput>
 export const applicationStatuses = ['new', 'screening', 'reviewing', 'shortlisted', 'interviewing', 'interviewed', 'offered', 'hired', 'rejected', 'withdrawn', 'on_hold'] as const
 export type ApplicationStatus = (typeof applicationStatuses)[number]
 
-export async function upsertCandidate(db: Queryable, c: { email: string; fullName: string; phone?: string; location?: string; headline?: string; linkedin?: string; source?: string }) {
+export async function upsertCandidate(db: Queryable, c: { email: string; fullName: string; phone?: string; location?: string; headline?: string; linkedin?: string; source?: string; attribution?: FirstTouch }) {
   const r = await db.query<{ id: string }>(
     `INSERT INTO candidates (email, full_name, phone, location, headline, linkedin, source)
      VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -36,6 +37,8 @@ export async function upsertCandidate(db: Queryable, c: { email: string; fullNam
      RETURNING id`,
     [c.email.toLowerCase(), c.fullName, c.phone || null, c.location || null, c.headline || null, c.linkedin || null, c.source ?? null],
   )
+  // first touch only: an existing candidate keeps their original channel and sourcing recruiter (BUSINESS_RULES R2.1)
+  if (c.attribution) await recordFirstTouch(db, r.rows[0].id, c.attribution)
   return r.rows[0].id
 }
 
@@ -51,7 +54,7 @@ export async function submitApplication(
   return withTransaction(pool, async (tx) => {
     const job = await getPublishedJob(tx, input.jobId)
     if (!job) throw notFound('This role is no longer accepting applications.')
-    const candidateId = await upsertCandidate(tx, { ...input, source: 'website' })
+    const candidateId = await upsertCandidate(tx, { ...input, source: 'website', attribution: { channel: 'job_application' } })
     const dup = await tx.query('SELECT id FROM applications WHERE job_id = $1 AND candidate_id = $2', [job.id, candidateId])
     if (dup.rows[0]) throw conflict('You have already applied for this role. We will be in touch.')
     const app = await tx.query<{ id: string }>(

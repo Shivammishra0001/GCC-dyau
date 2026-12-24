@@ -2,10 +2,12 @@ import { ArrowLeft, CheckCircle2, Download, ExternalLink, Eye, FileText, Pencil,
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError } from '../../../lib/api'
-import { admin, candidateStatusLabels, candidateStatuses, fmtBytes, fmtDate, type CandidateStatus, type TalentManualUpdate, type TalentProfile } from '../../api'
+import { admin, candidateStatusLabels, candidateStatuses, fmtBytes, fmtDate, type CandidateStatus, type TalentManualUpdate, type TalentProfile, type CandidateAiSummary } from '../../api'
 import { useAdminAuth } from '../../auth'
 import { ResumeViewer } from '../../components/ResumeViewer'
+import { AiSummaryCard, AttributionCard } from '../../components/attribution/AttributionCard'
 import { Alert, Badge, Btn, Card, F, In, Modal, Score, Sel, Ta, Table, Td, useAsync, useAutoReload } from '../../components/ui'
+import { useFeature } from '../../features'
 import { Chip, fmtYears, processingLabel, stageLabel, StageDots } from './talentShared'
 
 /**
@@ -18,6 +20,8 @@ export function TalentCandidateDetailPage() {
   const canManage = Boolean(user && ['super_admin', 'admin', 'recruiter'].includes(user.role))
   const canDelete = Boolean(user && ['super_admin', 'admin'].includes(user.role))
   const { data, error, reload } = useAsync(() => admin.talentCandidate(id), [id])
+  const attribution = useFeature('attribution')
+  const filterOptions = useAsync(() => (attribution ? admin.talentFilterOptions() : Promise.resolve(null)), [attribution])
   const busy = data ? ['queued', 'processing'].includes(data.candidate.processing_status) || data.resumes.some((r) => r.storage_status === 'staged') : false
   useAutoReload(reload, busy, 6_000)
   const [flash, setFlash] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -44,6 +48,8 @@ export function TalentCandidateDetailPage() {
           <JobMatchesCard p={data} />
         </div>
         <div className="grid gap-4 self-start">
+          {attribution && <AttributionCard candidateId={c.id} recruiters={filterOptions.data?.recruiters ?? []} canManage={canManage} />}
+          {attribution && <AiSummaryCard candidateId={c.id} initial={(c.ai_summary as CandidateAiSummary | null) ?? null} canManage={canManage} />}
           <PipelineCard p={data} canManage={canManage} onAct={act} />
           <NotesCard p={data} canManage={canManage} onAct={act} />
           <TagsPoolsCard p={data} canManage={canManage} onAct={act} />

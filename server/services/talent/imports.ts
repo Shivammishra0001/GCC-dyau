@@ -28,6 +28,8 @@ export const importOptions = z.object({
   poolId: z.string().uuid().optional(),
   /** what to do when the same person (email) already has this exact file: keep one copy (skip) or still record the import */
   onExactDuplicate: z.enum(['skip', 'record']).default('skip'),
+  /** recruiter credited as the original sourcer of every *new* candidate in this import (existing candidates keep their first touch) */
+  sourcedBy: z.string().uuid().optional(),
 })
 export type ImportOptions = z.infer<typeof importOptions>
 const RESUME_EXT = /\.(pdf|docx?|)$/i
@@ -172,7 +174,7 @@ export async function importItem(pool: Db, config: Config, storage: ResumeStorag
     if (!fullName) fullName = it.filename.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').replace(/\b(cv|resume)\b/gi, '').trim() || email.split('@')[0]
 
     const result = await withTransaction(pool, async (tx) => {
-      const candidateId = await upsertCandidate(tx, { email, fullName, phone: phone || undefined, location: meta.location || undefined, linkedin: meta.linkedin || undefined, source: it.options.source || 'import' })
+      const candidateId = await upsertCandidate(tx, { email, fullName, phone: phone || undefined, location: meta.location || undefined, linkedin: meta.linkedin || undefined, source: it.options.source || 'import', attribution: { channel: 'import', sourcedBy: it.options.sourcedBy ?? null } })
       // CSV metadata fills blanks with import provenance; it never overwrites verified or manually entered values
       const years = meta.total_experience_years ? Number.parseFloat(meta.total_experience_years) : Number.NaN
       const candidates: [string, string | number | undefined][] = [['current_designation', meta.current_designation], ['current_company', meta.current_company], ['location', meta.location], ['country', meta.country], ['preferred_location', meta.preferred_location], ['notice_period', meta.notice_period], ['total_experience_years', Number.isNaN(years) ? undefined : years]]

@@ -17,7 +17,7 @@ const newClientKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in cry
  * before answering; the browser-generated clientKey makes a retried submit return the same reference instead of a duplicate.
  * `updateToken` (from the confirmation email) attaches the CV to the candidate's existing record as a new version.
  */
-export function SubmitResumeForm({ updateToken }: { updateToken?: string | null }) {
+export function SubmitResumeForm({ updateToken, referral }: { updateToken?: string | null; referral?: string | null }) {
   const id = useId()
   const clientKey = useRef(newClientKey())
   const started = useRef(false)
@@ -66,6 +66,7 @@ export function SubmitResumeForm({ updateToken }: { updateToken?: string | null 
     }
     const data = new FormData(e.currentTarget)
     data.set('clientKey', clientKey.current)
+    if (referral) data.set('referral', referral)
     data.set('consentPrivacy', 'true')
     if (consent.futureRoles) data.set('consentFutureRoles', 'true'); else data.delete('consentFutureRoles')
     if (updateToken && linkInfo !== 'invalid') data.set('updateToken', updateToken)

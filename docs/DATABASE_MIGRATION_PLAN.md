@@ -5,7 +5,7 @@ Conventions (unchanged): plain SQL files in `server/db/migrations/NNNN_name.sql`
 | Migration | Phase | Adds | Down (manual) |
 |---|---|---|---|
 | 0010_workforce_foundation | 1 | `user_roles`, `legal_entities`, `user_entity_scopes`, `feature_flags`; widens `admin_users_role_check` to the twelve roles; backfills `user_roles` from `admin_users.role` | drop the four tables; restore the five-role CHECK |
-| 0011_attribution | 2 | `candidate_attribution`, `attribution_history`, `placements`, `referral_links`; `candidates.sourced_by`, `sourced_at`, `acquisition_channel` (nullable) | drop tables/columns |
+| 0011_attribution | 2 — **applied 24 Dec 2026** | `candidates.{sourced_by, sourced_at, acquisition_channel, referral_link_id, ai_summary}` (nullable; channel/time backfilled from `source`/`created_at`), `referral_links`, `attribution_history` (bigserial, kind system/correction/reassignment/merge), `placements` (`GCC-PLC-` sequence, 8 engagement types, 5 statuses, unique live placement per application), `interview_question_sets` | drop tables/columns |
 | 0012_clients_contracts | 3 | `clients`, `client_entities`, `client_contacts`, `contracts`, `contract_documents`, `rate_cards`, `rate_card_lines`, `purchase_orders`, `purchase_order_consumption` | drop |
 | 0013_workforce | 4 | `employees`, `employment_contracts`, `onboarding_cases`, `onboarding_tasks`, `projects`, `assignments`, `assignment_history`, `approvals` | drop |
 | 0014_time | 5 | `holiday_calendars`, `holidays`, `work_schedules`, `attendance_days`, `attendance_events`, `leave_types`, `leave_policies`, `leave_balances`, `leave_requests`, `timesheet_periods`, `timesheets`, `timesheet_entries` | drop |

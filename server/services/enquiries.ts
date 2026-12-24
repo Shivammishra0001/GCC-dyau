@@ -32,7 +32,7 @@ export async function submitContact(pool: Db, storage: ResumeStorage, input: z.i
   return withTransaction(pool, async (tx) => {
     let resumeId: string | null = null
     if (input.audience === 'candidate' && input.resume) {
-      const candidateId = await upsertCandidate(tx, { email: input.email, fullName: input.fullName, source: 'enquiry' })
+      const candidateId = await upsertCandidate(tx, { email: input.email, fullName: input.fullName, source: 'enquiry', attribution: { channel: 'enquiry' } })
       resumeId = (await storeResume(tx, storage, { candidateId, buffer: input.resume.buffer, originalName: input.resume.originalName })).id
     }
     const r = await tx.query<{ id: string }>(

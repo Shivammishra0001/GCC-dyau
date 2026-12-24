@@ -8,6 +8,8 @@ import { ScheduleInterviewModal } from '../components/InterviewForm'
 import { ResumeViewer } from '../components/ResumeViewer'
 import { DecisionBar, ScreeningPanel } from '../components/ScreeningPanel'
 import { Alert, Badge, Btn, Card, F, In, Pager, Score, Sel, Ta, Table, Td, screeningInProgress, useAsync, useAutoReload } from '../components/ui'
+import { InterviewQuestionsCard } from '../components/attribution/InterviewQuestionsCard'
+import { useFeature } from '../features'
 
 /** Mirrors the manual transition table in server/services/workflow.ts so the UI only offers moves the API accepts. */
 const manualMoves: Record<AppStatus, AppStatus[]> = { new: ['screening', 'reviewing', 'rejected', 'on_hold', 'withdrawn'], screening: ['reviewing', 'rejected', 'on_hold', 'withdrawn'], reviewing: ['rejected', 'on_hold', 'withdrawn'], shortlisted: ['interviewing', 'rejected', 'on_hold', 'withdrawn'], interviewing: ['interviewed', 'rejected', 'on_hold', 'withdrawn'], interviewed: ['offered', 'hired', 'interviewing', 'rejected', 'on_hold', 'withdrawn'], offered: ['hired', 'rejected', 'withdrawn'], hired: [], rejected: ['reviewing'], withdrawn: ['reviewing'], on_hold: ['reviewing', 'shortlisted', 'rejected'] }
@@ -130,6 +132,7 @@ export function ApplicationDetailPage() {
   const { user } = useAdminAuth()
   const canReview = Boolean(user && ['super_admin', 'admin', 'recruiter'].includes(user.role))
   const { data: a, error, reload } = useAsync(() => admin.application(id), [id])
+  const attribution = useFeature('attribution')
   useAutoReload(reload, screeningInProgress(a?.ai_status))
   const [note, setNote] = useState('')
   const [statusNote, setStatusNote] = useState('')
@@ -174,6 +177,7 @@ export function ApplicationDetailPage() {
         <Card title="AI screening">
           <ScreeningPanel applicationId={a.id} onChanged={reload} />
         </Card>
+        {attribution && <InterviewQuestionsCard applicationId={a.id} />}
         <Card title="Resume">
           {a.resumes.length === 0 ? <p className="text-sm text-stone">No CV attached.</p> : (
             <ul className="divide-y divide-line text-sm">

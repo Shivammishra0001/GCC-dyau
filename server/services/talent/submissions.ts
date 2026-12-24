@@ -6,6 +6,7 @@ import { badRequest, notFound } from '../../lib/errors.js'
 import { sha256, type ResumeStorage } from '../../storage/index.js'
 import { logActivity } from '../activity.js'
 import { upsertCandidate } from '../applications.js'
+import { bumpReferralUse, resolveReferral, type FirstTouch } from '../attribution/attribution.js'
 import { queueEmail } from '../email.js'
 import { notify } from '../notifications.js'
 import { enqueue } from '../queue.js'
@@ -45,6 +46,8 @@ export const resumeSubmissionInput = z.object({
   clientKey: z.string().trim().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
   /** Signed link from the confirmation email: attaches the CV to the same candidate as a new version. */
   updateToken: z.string().trim().max(300).optional().or(z.literal('')),
+  /** Recruiter referral-link token (`?ref=`): credits the recruiter as the sourcer of a *new* candidate. */
+  referral: z.string().trim().max(80).optional().or(z.literal('')),
   website: z.string().max(0).optional(), // honeypot
 })
 export type ResumeSubmissionInput = z.infer<typeof resumeSubmissionInput>
@@ -170,13 +173,16 @@ export async function detectDuplicates(db: Queryable, candidateId: string, diges
 }
 
 // ---------------------------------------------------------------- the intake transaction
-export type SubmissionReceipt = { submissionId: string; reference: string; candidateId: string; candidateReference: string | null; resumeId: string; kind: 'resume' | 'update'; replay: boolean }
+export type SubmissionReceipt = { submissionId: string; reference: string; candidateId: string; candidateReference: string | null; resumeId: string; kind: 'resume' | 'update'; replay: boolean; staffUpload: boolean }
+/** A staff member uploading a CV on a candidate's behalf (Talent → Upload CV). The recruiter becomes the sourcer of a new candidate. */
+export type SubmissionActor = { id: string }
 
 export async function submitResume(
   pool: Db,
   storage: ResumeStorage,
   config: Config,
   input: ResumeSubmissionInput & { resume: { buffer: Buffer; originalName: string }; ip: string | null; userAgent: string | null },
+  actor?: SubmissionActor,
 ): Promise<SubmissionReceipt> {
   sniffResume(input.resume.buffer, input.resume.originalName) // fail fast, before any write
   const digest = sha256(input.resume.buffer)
@@ -189,7 +195,7 @@ export async function submitResume(
         [`client:${input.clientKey}`],
       )
       const d = dup.rows[0]
-      if (d) return { submissionId: d.id, reference: d.reference, candidateId: d.candidate_id, candidateReference: d.candidate_reference, resumeId: d.resume_id, kind: d.kind, replay: true }
+      if (d) return { submissionId: d.id, reference: d.reference, candidateId: d.candidate_id, candidateReference: d.candidate_reference, resumeId: d.resume_id, kind: d.kind, replay: true, staffUpload: Boolean(actor) }
     }
     let candidateId: string
     if (update) {
@@ -202,7 +208,12 @@ export async function submitResume(
       }
       await tx.query(`UPDATE candidates SET full_name = $2, phone = COALESCE(NULLIF($3, ''), phone) WHERE id = $1`, [candidateId, input.fullName, input.phone ?? ''])
     } else {
-      candidateId = await upsertCandidate(tx, { email, fullName: input.fullName, phone: input.phone || undefined, location: input.location || undefined, linkedin: input.linkedin || undefined, source: 'talent_portal' })
+      // first touch: recruiter upload > referral link > public portal (only applied to a brand-new candidate)
+      const referral = actor ? null : await resolveReferral(tx, input.referral || null)
+      const attribution: FirstTouch = actor ? { channel: 'recruiter_upload', sourcedBy: actor.id } : referral ? { channel: 'referral', sourcedBy: referral.recruiter_id, referralLinkId: referral.id } : { channel: 'website' }
+      const before = (await tx.query('SELECT 1 FROM candidates WHERE email = $1', [email])).rows.length > 0
+      candidateId = await upsertCandidate(tx, { email, fullName: input.fullName, phone: input.phone || undefined, location: input.location || undefined, linkedin: input.linkedin || undefined, source: actor ? 'recruiter_upload' : referral ? 'referral' : 'talent_portal', attribution })
+      if (referral && !before) await bumpReferralUse(tx, referral.id)
     }
     await applyFormFields(tx, candidateId, input)
 
@@ -221,21 +232,26 @@ export async function submitResume(
     const consent = { privacy: true, futureRoles: Boolean(input.consentFutureRoles), at: new Date().toISOString(), ip: input.ip, version: CONSENT_VERSION }
     const sub = await tx.query<{ id: string; reference: string }>(
       `INSERT INTO candidate_submissions (kind, candidate_id, resume_id, source, answers, consent, idempotency_key, storage_status, ip, user_agent)
-       VALUES ($1,$2,$3,'website',$4,$5,$6,(SELECT storage_status FROM resumes WHERE id = $3),$7,$8) RETURNING id, reference`,
-      [kind, candidateId, resumeId, JSON.stringify(answers), JSON.stringify(consent), input.clientKey ? `client:${input.clientKey}` : null, input.ip, input.userAgent?.slice(0, 300) ?? null],
+       VALUES ($1,$2,$3,$9,$4,$5,$6,(SELECT storage_status FROM resumes WHERE id = $3),$7,$8) RETURNING id, reference`,
+      [kind, candidateId, resumeId, JSON.stringify(answers), JSON.stringify(consent), input.clientKey ? `client:${input.clientKey}` : null, input.ip, input.userAgent?.slice(0, 300) ?? null, actor ? 'recruiter_upload' : 'website'],
     )
     await tx.query(`UPDATE candidates SET consent = consent || $2::jsonb, processing_status = 'queued', retention_until = now() + ($3 || ' days')::interval, archived_at = NULL WHERE id = $1`, [candidateId, JSON.stringify(consent), String(config.RESUME_RETENTION_DAYS)])
     await detectDuplicates(tx, candidateId, digest)
     const cand = await tx.query<{ reference: string | null }>('SELECT reference FROM candidates WHERE id = $1', [candidateId])
     await logActivity(tx, { actorType: 'candidate', actorId: candidateId, action: kind === 'update' ? 'talent.resume_updated' : 'talent.resume_submitted', entityType: 'candidate_submission', entityId: sub.rows[0].id, details: { reference: sub.rows[0].reference, resumeId, reusedFile: Boolean(same.rows[0]) }, ip: input.ip })
     await notify(tx, { type: 'talent', title: `${kind === 'update' ? 'Updated CV' : 'New CV'}: ${input.fullName}`, body: [input.currentDesignation, input.totalExperienceYears != null ? `${input.totalExperienceYears} yrs` : null, input.location].filter(Boolean).join(' · ') || 'Talent Data Bank submission', link: `/admin/talent/candidates/${candidateId}` })
-    return { submissionId: sub.rows[0].id, reference: sub.rows[0].reference, candidateId, candidateReference: cand.rows[0].reference, resumeId, kind, replay: false }
+    return { submissionId: sub.rows[0].id, reference: sub.rows[0].reference, candidateId, candidateReference: cand.rows[0].reference, resumeId, kind, replay: false, staffUpload: Boolean(actor) }
   })
 }
 
 /** After commit: confirmation email (with the signed update link), optional team alert, and the processing job. */
 export async function onResumeSubmitted(db: Queryable, config: Config, receipt: SubmissionReceipt) {
   if (receipt.replay) return
+  // a recruiter uploading on the candidate's behalf: no confirmation / update-link email to the candidate, no team alert; processing still runs
+  if (receipt.staffUpload) {
+    await enqueue(db, 'process_submission', { submissionId: receipt.submissionId }, { idempotencyKey: `process_submission:${receipt.submissionId}`, maxAttempts: 4 })
+    return
+  }
   const c = (await db.query<{ full_name: string; email: string; reference: string | null; current_designation: string | null; total_experience_years: string | null; location: string | null }>('SELECT full_name, email, reference, current_designation, total_experience_years, location FROM candidates WHERE id = $1', [receipt.candidateId])).rows[0]
   const origin = config.PUBLIC_ORIGIN ?? ''
   await queueEmail(db, {

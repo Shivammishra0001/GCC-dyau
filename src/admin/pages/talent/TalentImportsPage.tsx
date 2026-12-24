@@ -5,6 +5,7 @@ import { ApiError } from '../../../lib/api'
 import { admin, fmtBytes, fmtDate, type ImportBatch } from '../../api'
 import { useAdminAuth } from '../../auth'
 import { Alert, Badge, Btn, Card, F, In, Sel, Table, Td, useAsync, useAutoReload } from '../../components/ui'
+import { useFeature } from '../../features'
 import { CandidateLink } from './talentShared'
 
 /**
@@ -59,8 +60,10 @@ function Progress({ b }: { b: ImportBatch }) {
   return <div className="w-32"><div className="h-1.5 w-full rounded bg-line"><div className="h-1.5 rounded bg-ink" style={{ width: `${pct}%` }} /></div><div className="mt-0.5 text-[11px] text-stone">{b.processed} of {b.total}</div></div>
 }
 
-function OptionsFields({ o, set }: { o: { name: string; consentBasis: string; source: string; tags: string; poolId: string; onExactDuplicate: 'skip' | 'record' }; set: (k: string, v: string) => void }) {
+function OptionsFields({ o, set }: { o: typeof defaultOptions; set: (k: string, v: string) => void }) {
   const pools = useAsync(() => admin.talentPools(), [])
+  const attribution = useFeature('attribution')
+  const recruiters = useAsync(() => (attribution ? admin.talentFilterOptions() : Promise.resolve(null)), [attribution])
   return (
     <>
       <F label="Lawful basis / consent note" hint="required — stored on every imported record"><In required minLength={5} value={o.consentBasis} onChange={(e) => set('consentBasis', e.target.value)} placeholder="e.g. Candidates registered with us before 2026 under our privacy notice" /></F>
@@ -69,12 +72,13 @@ function OptionsFields({ o, set }: { o: { name: string; consentBasis: string; so
         <F label="Source label"><In value={o.source} onChange={(e) => set('source', e.target.value)} placeholder="import" /></F>
         <F label="Tags" hint="comma separated"><In value={o.tags} onChange={(e) => set('tags', e.target.value)} placeholder="legacy-db, 2025" /></F>
         <F label="Add to pool"><Sel value={o.poolId} onChange={(e) => set('poolId', e.target.value)}><option value="">None</option>{pools.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Sel></F>
+        {attribution && <F label="Credit sourcing to" hint="new candidates only — existing records keep their original credit"><Sel value={o.sourcedBy} onChange={(e) => set('sourcedBy', e.target.value)}><option value="">No recruiter credit</option>{recruiters.data?.recruiters.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Sel></F>}
       </div>
       <F label="If the same person already has this exact file"><Sel value={o.onExactDuplicate} onChange={(e) => set('onExactDuplicate', e.target.value)}><option value="skip">Skip it (mark as duplicate)</option><option value="record">Record the import anyway</option></Sel></F>
     </>
   )
 }
-const defaultOptions = { name: '', consentBasis: '', source: 'import', tags: '', poolId: '', onExactDuplicate: 'skip' as const }
+const defaultOptions = { name: '', consentBasis: '', source: 'import', tags: '', poolId: '', onExactDuplicate: 'skip' as const, sourcedBy: '' }
 
 function LocalImportForm({ onStarted }: { onStarted: (id: string) => void }) {
   const [o, setO] = useState<typeof defaultOptions>(defaultOptions)
@@ -118,7 +122,7 @@ function DriveImportForm({ onStarted }: { onStarted: (id: string) => void }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setErr(null); setBusy(true)
     const id = folderId.trim().match(/folders\/([A-Za-z0-9_-]+)/)?.[1] ?? folderId.trim()
-    try { const r = await admin.talentImportDrive({ folderId: id, consentBasis: o.consentBasis, name: o.name || undefined, source: o.source || undefined, tags: o.tags.split(',').map((t) => t.trim()).filter(Boolean), poolId: o.poolId || undefined, onExactDuplicate: o.onExactDuplicate }); setFolderId(''); setO(defaultOptions); onStarted(r.id) } catch (x) { setErr(x instanceof ApiError ? x.message : String(x)) } finally { setBusy(false) }
+    try { const r = await admin.talentImportDrive({ folderId: id, consentBasis: o.consentBasis, name: o.name || undefined, source: o.source || undefined, tags: o.tags.split(',').map((t) => t.trim()).filter(Boolean), poolId: o.poolId || undefined, onExactDuplicate: o.onExactDuplicate, sourcedBy: o.sourcedBy || undefined }); setFolderId(''); setO(defaultOptions); onStarted(r.id) } catch (x) { setErr(x instanceof ApiError ? x.message : String(x)) } finally { setBusy(false) }
   }
   return (
     <Card title={<span className="inline-flex items-center gap-2"><FolderInput className="size-4" /> From an authorised Google Drive folder</span>}>

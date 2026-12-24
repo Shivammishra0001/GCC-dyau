@@ -55,6 +55,9 @@ export const permissions = {
   'org.view': [...INTERNAL],                               // legal entities (read)
   'org.manage': [...HR],                                   // legal entities (write), user entity scopes
   'features.manage': [...ADMINS],                          // module switches
+  'attribution.view': [...INTERNAL],                       // who sourced a candidate, referral links, placements (read)
+  'attribution.correct': [...HR],                          // audited ownership corrections
+  'placements.manage': [...RECRUITING],                    // record and edit placements and credit splits
 } as const satisfies Record<string, readonly Role[]>
 export type Permission = keyof typeof permissions
 

@@ -1,9 +1,12 @@
-import { Filter, RefreshCw, Search, Sparkles, X } from 'lucide-react'
+import { Filter, RefreshCw, Search, Sparkles, Upload, X } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { ApiError } from '../../../lib/api'
-import { admin, candidateStatusLabels, candidateStatuses, fmtDate, type CandidateStatus, type NlSearchResult, type TalentCandidateRow, type TalentFilters } from '../../api'
+import { admin, candidateStatusLabels, candidateStatuses, fmtDate, hasRole, type CandidateStatus, type NlSearchResult, type TalentCandidateRow, type TalentFilters } from '../../api'
+import { useAdminAuth } from '../../auth'
+import { UploadCvModal } from '../../components/attribution/UploadCvModal'
 import { Alert, Badge, Btn, Card, F, In, Pager, Sel, Table, Td, Toggle, useAsync } from '../../components/ui'
+import { useFeature } from '../../features'
 import { CandidateLink, Chip, fmtYears, processingLabel } from './talentShared'
 
 const LIMIT = 25
@@ -39,6 +42,10 @@ export function TalentCandidatesPage() {
   const apply = (next: TalentFilters) => setParams(toParams({ ...next, page: next.page ?? 1 }))
   const { data, error, loading, reload } = useAsync(() => admin.talentCandidates(filters), [params.toString()])
   const options = useAsync(() => admin.talentFilterOptions(), [])
+  const { user } = useAdminAuth()
+  const canManage = hasRole(user, 'super_admin', 'admin', 'recruiter', 'hr_manager')
+  const attribution = useFeature('attribution')
+  const [upload, setUpload] = useState(false)
   const [showFilters, setShowFilters] = useState(() => Object.keys(filters).some((k) => !['q', 'page', 'limit', 'sort'].includes(k) && (filters as Record<string, unknown>)[k] != null))
   const active = useMemo(() => Object.entries(filters).filter(([k, v]) => !['page', 'limit', 'sort'].includes(k) && v != null && v !== '' && !(Array.isArray(v) && v.length === 0)), [filters])
   const [nl, setNl] = useState<NlSearchResult | null>(null)
@@ -50,8 +57,12 @@ export function TalentCandidatesPage() {
           <h2 className="font-display text-2xl text-ink">Talent Search</h2>
           <p className="text-sm text-stone">Server-side search across the candidate database. Keyword search covers names, titles, skills, companies and CV text.</p>
         </div>
-        <Btn variant="secondary" size="sm" onClick={reload}><RefreshCw className="size-3.5" /> Refresh</Btn>
+        <span className="flex gap-2">
+          {attribution && canManage && <Btn size="sm" onClick={() => setUpload(true)}><Upload className="size-3.5" /> Upload CV</Btn>}
+          <Btn variant="secondary" size="sm" onClick={reload}><RefreshCw className="size-3.5" /> Refresh</Btn>
+        </span>
       </div>
+      <UploadCvModal open={upload} onClose={() => setUpload(false)} />
       <SearchBar key={`${filters.q ?? ''}|${filters.sort ?? ''}`} q={filters.q ?? ''} sort={filters.sort ?? (filters.q ? 'relevance' : 'updated')} onSubmit={(q, sort) => apply({ ...filters, q: q || undefined, sort })} onToggleFilters={() => setShowFilters((v) => !v)} filtersOpen={showFilters} />
       <NaturalLanguageSearch result={nl} onResult={(r) => { setNl(r); apply({ ...r.filters, page: 1 }) }} onClear={() => setNl(null)} />
       {showFilters && <FilterPanel key={params.toString()} filters={filters} options={options.data} onApply={apply} />}

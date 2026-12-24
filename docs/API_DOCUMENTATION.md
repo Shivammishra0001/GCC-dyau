@@ -155,3 +155,27 @@ Roles are additive: `/auth/login` and `/auth/me` return `user.roles` (every held
 | PUT | `/org/users/:id/scopes` | `org.manage` | `{ entityIds }` — empty = unrestricted; scope is loaded into the session on every request |
 | GET | `/hr/overview` | `hr.view` + module `hr_workspace` | `{ counts, mine, stages, recentSubmissions, myInterviews }` — all live counts |
 | GET | `/applications?assignedTo=me|<uuid>` | `applications.view` | existing list, new filter |
+
+## Admin — Workforce 360 Phase 2: ownership, referrals, placements, AI drafts (`/api/admin`, session required; 24 Dec 2026)
+
+All routes below also require the **`attribution` module** to be on (`PUT /features/attribution`), otherwise 403. Public: `POST /api/talent/submissions` accepts an optional `referral` field (the `?ref=` token of a recruiter link).
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/talent/candidates/:id/attribution` | `attribution.view` | `{ sourced_by, sourced_at, acquisition_channel, referral_link_id, assigned_recruiter_id, *_name, referral_label, history[], placements[] }` |
+| POST | `/talent/candidates/:id/attribution` | `attribution.correct` (HR/admins) | `{ sourcedBy: uuid|null, reason (≥5) }` — audited correction of the original sourcer (R2.1) |
+| POST | `/talent/candidates/:id/assign` | `talent.manage` | `{ recruiterId: uuid|null, reason? }` — current working recruiter (R2.3) |
+| GET | `/attribution/me` | `attribution.view` | `{ sourced, sourcing_credits, closing_credits, active_links }` for the signed-in user |
+| POST | `/talent/candidates/upload` | `talent.manage` | multipart: `resume` + `fullName, email, phone?, location?, currentDesignation?, currentCompany?, …, consentConfirmed=true`; same intake as the portal, channel `recruiter_upload`, sourcer = caller, no candidate email; 201 `{ candidateId, submissionId, reference, kind, replay }` |
+| GET | `/referrals?all=true` | `attribution.view` | own links; `all=true` lists everyone's for `attribution.correct` holders; `{ items, origin }` (link = `origin/submit-resume?ref=token`) |
+| POST | `/referrals` | `talent.manage` | `{ label, expiresAt? }` → 201 link with `token` |
+| POST | `/referrals/:id/active` | `talent.manage` | `{ active }` — own links, or any for HR/admins |
+| GET | `/placements?page&limit&status&recruiterId=me|uuid` | `attribution.view` | `{ items, total }` with candidate/job/recruiter names |
+| POST | `/placements` | `placements.manage` | `{ candidateId, applicationId?, jobId?, engagementType?, startDate?, closingRecruiterId?, creditSplit?, notes? }`; freezes the candidate's sourcing credit; 409 if the application already has a live placement |
+| GET | `/placements/:id` | `attribution.view` | |
+| PATCH | `/placements/:id` | `placements.manage` | partial; a change to `creditSplit`, `sourcingRecruiterId` or `closingRecruiterId` requires `reason` (≥5) → otherwise 400; split must total 100 |
+| POST | `/talent/candidates/:id/summary` | `talent.manage` | AI draft `{ summary, strengths, gaps, suggested_roles, model, generated_at, generated_by }` stored in `candidates.ai_summary`; 400 when no model is configured |
+| GET | `/applications/:id/interview-questions` | `interviews.notes` | `{ items: QuestionSet[] }` (latest 5 drafts) |
+| POST | `/applications/:id/interview-questions` | `interviews.notes` | 201 draft `{ id, model, questions[{ question, intent, dimension, evidence }], generated_by_name, created_at }` |
+
+Side effects on existing endpoints: `POST /pipeline/:id/move` and `POST /applications/:id/status` to `hired` create the placement and return `placementId`; `POST /talent/imports/*` accept `sourcedBy` (uuid) in the options; the merge/undo endpoints move placements and history and keep the earliest first touch.

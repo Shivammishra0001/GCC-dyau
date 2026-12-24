@@ -41,7 +41,7 @@ export default function SubmitResumePage() {
           <Reveal className="rounded-3xl bg-white p-6 shadow-[0_30px_80px_-40px_rgba(0,0,0,0.25)] lg:col-span-7 lg:p-10" delay={0.1}>
             <h2 className="display-sm text-ink">{copy.formHeading}</h2>
             <div className="mt-6">
-              <SubmitResumeForm updateToken={updateToken} />
+              <SubmitResumeForm updateToken={updateToken} referral={params.get('ref')} />
             </div>
           </Reveal>
         </div>

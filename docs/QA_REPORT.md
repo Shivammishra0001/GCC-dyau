@@ -1,5 +1,19 @@
 # DYAU — QA Report
 
+## Workforce 360 — Phase 2: ownership, referral links, recruiter uploads, placements, AI drafts (24 Dec 2026, latest, branch `feature/workforce-360`)
+Environment: as below (local PostgreSQL 16, Ollama `qwen3:8b` + `bge-m3`, local storage).
+
+| Check | Method | Result |
+|---|---|---|
+| `tsc` (app + server) · `oxlint` · `pnpm build` | type-check both projects, lint (only pre-existing warnings), production build (AdminApp 550 kB / 105 kB gzip) | PASS |
+| `pnpm test` — 134 tests | previous 126 + credit split / placement input / engagement types / channels (5), AI summary and question-set schemas (3) | PASS |
+| `pnpm test:e2e` — 266 assertions | previous 231 + Phase 2 section: placements API dark while the module is off → the hire recorded earlier in the run created a `GCC-PLC-` placement (permanent, confirmed, closed by the acting admin, no sourcing credit for a website applicant) → applicant's first touch = job application (system history) → referral link created → public submission with `referral` credited to the recruiter with the link label → repeat submission by the same person adds no use → deactivated link still accepts the CV but gives no credit → recruiter upload (201, `recruiter_upload`, sourcer = uploader, **zero** deliveries to the candidate, 400 without the representation confirmation) → correction refused with a short reason; HR manager corrects with reason (history `correction`, 2 entries), assigns themself, sees everyone's links → viewer reads attribution but gets 403 on correct / create link / edit placement → split change without reason 400, with reason 200 (70/30, sourcing recruiter, status started), split ≠ 100 → 400 → manual placement freezes the candidate's current sourcing credit → `/attribution/me` counts → **AI live:** qwen3:8b drafted a candidate summary (stored on the profile) and 6 interview questions (listed on the application) | PASS (`E2E PASSED`) |
+| Browser — admin (`phase2.mjs`, `phase2b.mjs`, 1280 px) | sidebar shows Placements + Referral Links (module on); Referral links page: stats, create link, row with copyable URL; Talent Search → Upload CV modal → lands on the new candidate; Ownership card shows "Sourced by Administrator · Recruiter upload", Assign modal opens, AI summary "Draft summary" button present; Placements page filters, row shows sourcing/closing names and 50/50; Edit modal: moving the split reveals the mandatory reason, save → "Placement updated", row shows 60/40; Bulk Import shows "Credit sourcing to"; application page shows the Interview questions card; `/submit-resume?ref=…` renders; 390 px overflow 0; no console errors | PASS |
+| Migration 0011 | applied on API restart; existing candidates backfilled (`job_application`/`website`/`legacy`, `sourced_at = created_at`, no recruiter credit) | PASS |
+| Regression | every pre-existing e2e assertion and unit test still passes; `upsertCandidate` callers unchanged apart from the optional attribution argument; merge/undo snapshot extended, not changed | PASS |
+| Fixed during QA | Placements page read `sourcing_name`/`closing_name` while the API returns `sourcing_recruiter_name`/`closing_recruiter_name` (names showed "No credit"); frontend aligned | FIXED |
+| Not verified | referral link expiry (no expired link exercised beyond schema); AI drafts against Anthropic/OpenAI-compatible backends (only Ollama available); incentive payout from credit splits is Phase 8 and not implemented | — |
+
 ## Workforce 360 — Phase 1: roles, organisation, HR workspace (24 Dec 2026, latest, branch `feature/workforce-360`)
 Environment: as below (local PostgreSQL 16, Ollama `qwen3:8b` + `bge-m3`, local storage). Baseline before changes: vitest 115/115, e2e 205/205 on `main` 397abde.
 

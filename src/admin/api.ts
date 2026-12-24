@@ -153,7 +153,31 @@ export type DuplicatePair = { id: string; reasons: string[]; status: 'pending' |
 export type MergeRecord = { id: string; primary_id: string; merged_id: string; created_at: string; undone_at: string | null; merged_by: string | null; primary_name: string; primary_reference: string | null; merged_name: string | null; merged_reference: string | null }
 export type ImportBatch = { id: string; kind: 'local_files' | 'drive_folder' | 'csv'; name: string; status: 'queued' | 'running' | 'completed' | 'cancelled' | 'failed'; total: number; processed: number; succeeded: number; duplicates: number; failed: number; options: { consentBasis?: string; source?: string; tags?: string[]; folderId?: string }; created_by: string | null; created_by_name: string | null; created_at: string; updated_at: string; finished_at: string | null }
 export type ImportItem = { id: string; filename: string; external_file_id: string | null; metadata: Record<string, string>; size_bytes: number | null; status: 'queued' | 'processing' | 'succeeded' | 'duplicate' | 'failed' | 'cancelled'; error: string | null; candidate_id: string | null; resume_id: string | null; submission_id: string | null; created_at: string; updated_at: string; full_name: string | null; candidate_reference: string | null }
-export type ImportOptionsInput = { name?: string; consentBasis: string; source?: string; tags?: string[]; poolId?: string; onExactDuplicate?: 'skip' | 'record' }
+export type ImportOptionsInput = { name?: string; consentBasis: string; source?: string; tags?: string[]; poolId?: string; onExactDuplicate?: 'skip' | 'record'; sourcedBy?: string }
+// ---- Workforce 360 Phase 2: ownership, referrals, placements, recruiter AI assistance ----
+export const CHANNEL_LABELS: Record<string, string> = { website: 'Submit-your-CV portal', job_application: 'Job application', referral: 'Recruiter referral link', recruiter_upload: 'Recruiter upload', import: 'Bulk import', enquiry: 'Enquiry form', sourcing: 'Sourcing feed', legacy: 'Legacy record' }
+export const channelLabel = (c: string | null | undefined) => (c ? (CHANNEL_LABELS[c] ?? (c.startsWith('sourcing:') ? 'Sourcing feed' : c)) : 'Unknown')
+export type AttributionHistory = { id: number; field: string; kind: 'system' | 'correction' | 'reassignment' | 'merge'; from_value: string | null; to_value: string | null; from_name: string | null; to_name: string | null; reason: string | null; changed_by: string | null; changed_by_name: string | null; created_at: string }
+export type PlacementStatus = 'confirmed' | 'started' | 'guarantee' | 'completed' | 'cancelled'
+export type EngagementType = 'permanent' | 'contract_staffing' | 'staff_augmentation' | 'hourly' | 'daily' | 'fixed_monthly' | 'managed_services' | 'milestone'
+export const engagementLabels: Record<EngagementType, string> = { permanent: 'Permanent', contract_staffing: 'Contract staffing', staff_augmentation: 'Staff augmentation', hourly: 'Hourly', daily: 'Daily', fixed_monthly: 'Fixed monthly', managed_services: 'Managed services', milestone: 'Milestone' }
+export type Placement = {
+  id: string; reference: string; candidate_id: string; application_id: string | null; job_id: string | null; engagement_type: EngagementType; status: PlacementStatus; placed_at: string; start_date: string | null; end_date: string | null
+  sourcing_recruiter_id: string | null; closing_recruiter_id: string | null; credit_split: { sourcing: number; closing: number }; is_rehire: boolean; notes: string | null; created_by: string | null; created_at: string; updated_at: string
+  candidate_name: string; candidate_reference: string | null; job_title: string | null; sourcing_recruiter_name: string | null; closing_recruiter_name: string | null; company_name: string | null
+}
+export type Attribution = {
+  sourced_by: string | null; sourced_at: string | null; acquisition_channel: string | null; referral_link_id: string | null; assigned_recruiter_id: string | null
+  sourced_by_name: string | null; sourced_by_email: string | null; sourced_by_active: boolean | null; assigned_name: string | null; assigned_email: string | null; referral_label: string | null
+  history: AttributionHistory[]; placements: Placement[]
+}
+export type ReferralLink = { id: string; token: string; label: string; is_active: boolean; uses: number; expires_at: string | null; created_at: string; recruiter_id?: string; recruiter_name?: string; recruiter_email?: string }
+export type AttributionSummary = { sourced: number; sourcing_credits: number; closing_credits: number; active_links: number }
+export type CandidateAiSummary = { summary: string; strengths: string[]; gaps: string[]; suggested_roles: string[]; model: string; generated_at: string; generated_by: string }
+export type InterviewQuestion = { question: string; intent: string; dimension: 'technical' | 'experience' | 'behavioural' | 'motivation' | 'logistics'; evidence: string | null }
+export type QuestionSet = { id: string; application_id: string; model: string; questions: InterviewQuestion[]; generated_by: string | null; generated_by_name: string | null; created_at: string }
+export type PlacementInput = { candidateId: string; applicationId?: string | null; jobId?: string | null; engagementType?: EngagementType; startDate?: string | null; closingRecruiterId?: string | null; creditSplit?: { sourcing: number; closing: number }; notes?: string | null }
+export type PlacementPatch = Partial<{ engagementType: EngagementType; status: PlacementStatus; startDate: string | null; endDate: string | null; closingRecruiterId: string | null; sourcingRecruiterId: string | null; creditSplit: { sourcing: number; closing: number }; notes: string | null; reason: string }>
 export type TalentManualUpdate = Partial<{ full_name: string; email: string; phone: string | null; headline: string | null; location: string | null; city: string | null; country: string | null; current_designation: string | null; current_company: string | null; total_experience_years: number | null; preferred_location: string | null; notice_period: string | null; professional_summary: string | null; linkedin: string | null; industries: string[]; languages: string[]; assigned_recruiter_id: string | null }>
 
 export type DriveStatus = {
@@ -361,6 +385,22 @@ export const admin = {
   templates: () => adminApi.get<Template[]>('/communications/templates'),
   saveTemplate: (key: string, t: { subject: string; body_text: string; enabled: boolean }) => adminApi.put<Template>(`/communications/templates/${key}`, t),
   report: (days: number) => adminApi.get<Report>(`/reports?days=${days}`),
+  // ---- Workforce 360 Phase 2 ----
+  attribution: (candidateId: string) => adminApi.get<Attribution>(`/talent/candidates/${candidateId}/attribution`),
+  correctOwnership: (candidateId: string, sourcedBy: string | null, reason: string) => adminApi.post<Attribution>(`/talent/candidates/${candidateId}/attribution`, { sourcedBy, reason }),
+  assignCandidate: (candidateId: string, recruiterId: string | null, reason?: string) => adminApi.post<Attribution>(`/talent/candidates/${candidateId}/assign`, { recruiterId, reason }),
+  myAttribution: () => adminApi.get<AttributionSummary>('/attribution/me'),
+  uploadCandidateCv: (fd: FormData) => api<{ ok: true; candidateId: string; submissionId: string; reference: string; kind: 'resume' | 'update'; replay: boolean }>('/api/admin/talent/candidates/upload', { method: 'POST', form: fd }),
+  referrals: (all = false) => adminApi.get<{ items: ReferralLink[]; origin: string }>(`/referrals${qs({ all: all ? 'true' : undefined })}`),
+  createReferral: (label: string, expiresAt?: string | null) => adminApi.post<ReferralLink>('/referrals', { label, expiresAt: expiresAt ?? null }),
+  setReferralActive: (id: string, active: boolean) => adminApi.post<ReferralLink>(`/referrals/${id}/active`, { active }),
+  placements: (f: { page?: number; limit?: number; status?: PlacementStatus; recruiterId?: string }) => adminApi.get<{ items: Placement[]; total: number }>(`/placements${qs({ limit: 25, ...f })}`),
+  placement: (id: string) => adminApi.get<Placement>(`/placements/${id}`),
+  createPlacement: (body: PlacementInput) => adminApi.post<Placement>('/placements', body),
+  updatePlacement: (id: string, patch: PlacementPatch) => adminApi.patch<Placement>(`/placements/${id}`, patch),
+  candidateAiSummary: (candidateId: string) => adminApi.post<CandidateAiSummary>(`/talent/candidates/${candidateId}/summary`),
+  interviewQuestions: (applicationId: string) => adminApi.get<{ items: QuestionSet[] }>(`/applications/${applicationId}/interview-questions`),
+  generateInterviewQuestions: (applicationId: string) => adminApi.post<QuestionSet>(`/applications/${applicationId}/interview-questions`),
 }
 export const fmtScore = (s?: string | number | null) => (s == null ? '—' : `${Math.round(Number(s))}`)
 

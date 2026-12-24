@@ -9,7 +9,7 @@ Updated at the end of every phase. Evidence column names the test or script.
 |---|---|---|---|
 | 0 | Audit, baseline, gap analysis | DONE 24 Dec 2026 | vitest 115/115, e2e 205/205 on `main` 397abde; this document |
 | 1 | Roles, permissions, organisation, HR workspace | BUILT 24 Dec 2026 — see Phase 1 report below | vitest `rbac/features/org` (11 tests), e2e Workforce section |
-| 2 | Attribution, Talent Data Bank, AI | pending | |
+| 2 | Attribution, Talent Data Bank, AI | BUILT 24 Dec 2026 — see Phase 2 report below | vitest `attribution/aiAssist` (8 tests), e2e Phase 2 section |
 | 3 | Clients, contracts, projects, rate cards | pending | |
 | 4 | Onboarding, employees, deployment | pending | |
 | 5 | Employee portal, attendance, leave, timesheets | pending | |
@@ -42,12 +42,12 @@ Updated at the end of every phase. Evidence column names the test or script.
 | 6 | Employee deployment, placements | DEVELOP (Phase 4) | |
 | 6 | Recruiter performance, incentives | DEVELOP (Phase 8) | |
 | 7 | Master candidate ID | EXISTING | `candidates.reference` GCC-CAN-… |
-| 7 | Sourcing recruiter, channel, uploader, current recruiter, attribution history | DEVELOP (Phase 2) | `candidate_attribution`, history |
-| 7 | Placement attribution record | DEVELOP (Phase 2) | `placements` |
-| 7 | Referral links | DEVELOP (Phase 2) | signed recruiter referral tokens |
-| 7 | Duplicate handling without duplicate credit | REUSE + EXTEND (Phase 2) | existing duplicates/merge keep original attribution |
+| 7 | Sourcing recruiter, channel, uploader, current recruiter, attribution history | TESTED (Phase 2) | columns on `candidates`, `attribution_history`, Ownership card |
+| 7 | Placement attribution record | TESTED (Phase 2) | `placements`, auto-created on hire, Placements page |
+| 7 | Referral links | TESTED (Phase 2) | `referral_links`, `?ref=` on the public portal, Referral Links page |
+| 7 | Duplicate handling without duplicate credit | TESTED (Phase 2) | merge keeps the earliest first touch; undo restores |
 | 8 | Resume submissions from site, jobs, imports, Drive | EXISTING | Talent Data Bank |
-| 8 | Recruiter upload from HR dashboard | EXTEND (Phase 2) | admin upload endpoint with attribution |
+| 8 | Recruiter upload from HR dashboard | TESTED (Phase 2) | Talent Search → Upload CV; same intake pipeline |
 | 8 | Google Drive as primary repository | EXISTING, BLOCKED in production (OAuth client not created) | `docs/TALENT_DATA_BANK.md` |
 | 8 | Malware scan | EXISTING (ClamAV optional → recorded as skipped) | |
 | 9 | AI adapter reuse | EXISTING | `llm.ts` |
@@ -101,3 +101,22 @@ Updated at the end of every phase. Evidence column names the test or script.
 **Dependencies added:** none. **Migrations:** 0010 (additive; widened role CHECK; backfill of `user_roles`).
 **Security checks:** permissions enforced server-side (`requirePermission` + ceiling in `team.ts`); feature guard on module routes; activity log entries for role, scope, entity and module changes; no secrets in responses.
 **Remaining / next:** entity scope enforcement attaches to entity-bearing tables from Phase 3; employee/client portals Phase 5/9; Phase 2 (attribution) next.
+
+## Phase 2 report (24 Dec 2026)
+
+**Implemented**
+- Candidate ownership by first touch (R2.1): channel, time, original sourcer and referral link on `candidates`; set once by every intake path (job application, portal, referral, recruiter upload, import with "Credit sourcing to", enquiry); existing rows backfilled as `legacy`/derived channel with no recruiter credit.
+- Audited history (`attribution_history`): system first touch, HR/admin corrections with reason, reassignments, merge transfers (and their undo).
+- Recruiter referral links (`/submit-resume?ref=…`): personal links, uses counter (new candidates only), activate/deactivate, HR view of everyone's links; dead links still accept CVs without credit.
+- Recruiter CV upload from Talent Search: same intake, scan, extraction and indexing pipeline as the public portal; the uploader is the sourcer; representation confirmation stored as consent; no candidate email.
+- Placements (`placements`, `GCC-PLC-` references): created automatically when an application is marked hired (idempotent), sourcing credit frozen at that moment, closing recruiter = assigned recruiter or acting user, engagement type from the job, editable with a mandatory reason for credit changes; manual placements; Placements page with status/"my credits" filters; recruiter summary (`/attribution/me`).
+- Duplicates: merge moves placements and history and keeps the earliest first touch; undo restores the previous ownership.
+- AI drafts on the existing backend (R8): candidate profile summary (stored on the profile, labelled with model/time/author) and interview question sets per application (several drafts, dimension + intent + evidence); protected attributes redacted before the prompt; refused with a clear message when no model is configured.
+- UI: Ownership card + AI summary card on the Talent candidate page (feature-gated), Interview questions card on the application page, Upload CV modal, "Credit sourcing to" in both import forms, Placements and Referral Links pages in the sidebar (module `attribution`), shared `useFeatures` hook.
+
+**Reused:** `upsertCandidate`, `submitResume`/`onResumeSubmitted`, `moveStage`, duplicates merge/undo snapshot, `structuredCompletion`/`redactProtected`/`promptBudgetChars`, `requireFeature`, `logActivity`, UI primitives.
+**Modified files:** `server/services/{applications,enquiries,workflow,rbac}.ts`, `server/services/talent/{submissions,imports,duplicates}.ts`, `server/routes/admin/index.ts`, `server/scripts/{e2e,purge-test-data}.ts`, `src/admin/{api.ts,AdminLayout.tsx,AdminApp.tsx}`, `src/admin/pages/{ApplicationsPage}.tsx`, `src/admin/pages/talent/{TalentCandidateDetailPage,TalentCandidatesPage,TalentImportsPage}.tsx`, `src/features/talent/SubmitResumeForm.tsx`, `src/pages/SubmitResumePage.tsx`.
+**Added files:** `server/db/migrations/0011_attribution.sql`, `server/services/attribution/{attribution,aiAssist}.ts` (+ tests), `server/routes/admin/attribution.ts`, `src/admin/features.ts`, `src/admin/components/attribution/{AttributionCard,InterviewQuestionsCard,UploadCvModal}.tsx`, `src/admin/pages/workforce/{PlacementsPage,ReferralsPage}.tsx`.
+**Dependencies added:** none. **Migrations:** 0011 (additive; backfill of channel/time).
+**Security checks:** every route behind `requirePermission` + the `attribution` module guard; corrections limited to `attribution.correct` (HR/admins), placements to `placements.manage`; referral tokens are random 18-byte values and resolve only while active and unexpired; recruiter upload validates the same schema as the public form plus the representation confirmation; AI prompts exclude protected attributes and AI output is stored as a labelled draft only — no status, score, rate or owner is changed by a model; activity log entries for first touch corrections, reassignment, links, placements, AI drafts.
+**Remaining / owner inputs:** default credit split and guarantee-period handling (R2.4 note); whether referral links should expire by default; incentive rules themselves are Phase 8. **Next:** Phase 3 (clients, contracts, projects, rate cards, purchase orders).

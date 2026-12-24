@@ -475,6 +475,98 @@ cookie = superCookie
 r = await api('/api/admin/features/hr_workspace', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: false }) })
 assert(r.status === 200 && (await api('/api/admin/hr/overview')).status === 403, 'switching the HR workspace off darkens its API')
 assert((await api('/api/admin/features/hr_workspace', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: true }) })).status === 200 && (await api('/api/admin/hr/overview')).status === 200, 'and on again restores it')
+// ---- Workforce 360 Phase 2: ownership (first touch), referral links, recruiter uploads, placements, AI drafts ----
+const superId = ((await (await api('/api/admin/auth/me')).json()) as { user: { id: string } }).user.id
+assert((await api('/api/admin/placements')).status === 403, 'placements API is dark while the attribution module is off')
+assert((await api('/api/admin/features/attribution', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: true }) })).status === 200, 'attribution module switched on')
+type AttrT = { sourced_by: string | null; acquisition_channel: string | null; sourced_by_name: string | null; referral_label: string | null; history: { kind: string; reason: string | null }[]; placements: { id: string; reference: string }[] }
+type PlacementT = { id: string; reference: string; application_id: string | null; status: string; engagement_type: string; sourcing_recruiter_id: string | null; closing_recruiter_id: string | null; credit_split: { sourcing: number; closing: number } }
+// the hire recorded earlier in this run created its placement automatically
+const plist = await (await api('/api/admin/placements?limit=100')).json() as { items: PlacementT[]; total: number }
+const autoPl = plist.items.find((p) => p.application_id === app.applicationId)
+assert(Boolean(autoPl) && autoPl!.status === 'confirmed' && autoPl!.engagement_type === 'permanent' && autoPl!.closing_recruiter_id === superId && autoPl!.sourcing_recruiter_id === null && autoPl!.credit_split.sourcing === 50, 'marking an application hired created a placement: permanent, confirmed, closed by the acting admin, no sourcing credit for a website applicant')
+assert(/^GCC-PLC-\d{6}$/.test(autoPl!.reference), `placement carries a sequential reference (${autoPl!.reference})`)
+const appAttr = await (await api(`/api/admin/talent/candidates/${cands.items[0].id}/attribution`)).json() as AttrT
+assert(appAttr.acquisition_channel === 'job_application' && appAttr.sourced_by === null && appAttr.history.length === 1 && appAttr.history[0].kind === 'system' && appAttr.placements.some((p) => p.id === autoPl!.id), 'the applicant\'s first touch is the job application, recorded by the system, and the placement is linked')
+// referral link → a new candidate submitting through it is credited to the recruiter; a second submission does not change ownership
+r = await api('/api/admin/referrals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: `E2E LinkedIn post ${stamp}` }) })
+const link = await j(r) as { id: string; token: string; uses: number }
+assert(r.status === 201 && link.token.length >= 16 && link.uses === 0, 'referral link created')
+const fdRef = new FormData(); for (const [k, v] of Object.entries({ fullName: 'E2E Referred Candidate', email: `referred-${stamp}@example.com`, consentPrivacy: 'true', referral: link.token })) fdRef.set(k, v); fdRef.set('resume', new Blob([pdf], { type: 'application/pdf' }), 'cv.pdf')
+r = await fetch(base + '/api/talent/submissions', { method: 'POST', body: fdRef })
+assert(r.status === 201, 'public submission through a referral link accepted')
+const referred = (await (await api(`/api/admin/talent/candidates/query`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ q: `referred-${stamp}@example.com`, page: 1, limit: 5 }) })).json() as { items: { id: string }[] }).items[0]
+const refAttr = await (await api(`/api/admin/talent/candidates/${referred.id}/attribution`)).json() as AttrT
+assert(refAttr.acquisition_channel === 'referral' && refAttr.sourced_by === superId && refAttr.referral_label === `E2E LinkedIn post ${stamp}`, 'referred candidate is credited to the link\'s recruiter with the link label')
+const fdRef2 = new FormData(); for (const [k, v] of Object.entries({ fullName: 'E2E Referred Candidate', email: `referred-${stamp}@example.com`, consentPrivacy: 'true', referral: link.token })) fdRef2.set(k, v); fdRef2.set('resume', new Blob([pdf], { type: 'application/pdf' }), 'cv.pdf')
+await fetch(base + '/api/talent/submissions', { method: 'POST', body: fdRef2 })
+const links = await (await api('/api/admin/referrals')).json() as { items: { id: string; uses: number }[]; origin: string }
+assert(links.items.find((l) => l.id === link.id)?.uses === 1, 'a repeat submission by the same person does not count as a new referral')
+assert((await api(`/api/admin/referrals/${link.id}/active`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ active: false }) })).status === 200, 'referral link deactivated')
+const fdRef3 = new FormData(); for (const [k, v] of Object.entries({ fullName: 'E2E Late Referral', email: `referred-late-${stamp}@example.com`, consentPrivacy: 'true', referral: link.token })) fdRef3.set(k, v); fdRef3.set('resume', new Blob([pdf], { type: 'application/pdf' }), 'cv.pdf')
+assert((await fetch(base + '/api/talent/submissions', { method: 'POST', body: fdRef3 })).status === 201, 'a dead link still accepts the CV (the candidate is never turned away)')
+const late = (await (await api(`/api/admin/talent/candidates/query`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ q: `referred-late-${stamp}@example.com`, page: 1, limit: 5 }) })).json() as { items: { id: string }[] }).items[0]
+assert(((await (await api(`/api/admin/talent/candidates/${late.id}/attribution`)).json()) as AttrT).acquisition_channel === 'website', 'but without credit: the first touch is the public portal')
+// recruiter upload: same intake, credited to the uploader, no candidate email
+const fdUp = new FormData(); for (const [k, v] of Object.entries({ fullName: 'E2E Uploaded Candidate', email: `uploaded-${stamp}@example.com`, consentConfirmed: 'true', currentDesignation: 'Payroll Specialist' })) fdUp.set(k, v); fdUp.set('resume', new Blob([pdf], { type: 'application/pdf' }), 'cv.pdf')
+r = await api('/api/admin/talent/candidates/upload', { method: 'POST', body: fdUp })
+const up = await j(r) as { candidateId: string; submissionId: string; reference: string }
+assert(r.status === 201 && /^GCC-SUB-/.test(up.reference), 'recruiter uploaded a CV on a candidate\'s behalf')
+const upAttr = await (await api(`/api/admin/talent/candidates/${up.candidateId}/attribution`)).json() as AttrT
+assert(upAttr.acquisition_channel === 'recruiter_upload' && upAttr.sourced_by === superId, 'uploaded candidate is credited to the uploading recruiter')
+const upMail = await (await api(`/api/admin/communications/deliveries?relatedId=${up.submissionId}`)).json() as { items: unknown[] }
+assert(upMail.items.length === 0, 'no confirmation email is sent to a candidate whose CV a recruiter uploaded')
+const fdUpNoConsent = new FormData(); for (const [k, v] of Object.entries({ fullName: 'E2E No Consent', email: `noconsent-${stamp}@example.com` })) fdUpNoConsent.set(k, v); fdUpNoConsent.set('resume', new Blob([pdf], { type: 'application/pdf' }), 'cv.pdf')
+assert((await api('/api/admin/talent/candidates/upload', { method: 'POST', body: fdUpNoConsent })).status === 400, 'the upload is refused without the representation confirmation')
+// ownership correction: HR managers and admins only, always with a reason, always in the history
+assert((await api(`/api/admin/talent/candidates/${up.candidateId}/attribution`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sourcedBy: null, reason: 'x' }) })).status === 400, 'a correction needs a real reason')
+const hrCookieSaved = cookie; cookie = ''
+r = await api('/api/admin/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `hr-${stamp}@example.com`, password: hr.tempPassword }) })
+assert(r.status === 200, 'HR manager signs in again')
+r = await api(`/api/admin/talent/candidates/${up.candidateId}/attribution`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sourcedBy: hr.id, reason: 'e2e: credit belongs to the HR manager who met the candidate first' }) })
+const corrected = await j(r) as AttrT
+assert(r.status === 200 && corrected.sourced_by === hr.id && corrected.history[0].kind === 'correction' && corrected.history.length === 2, 'HR manager corrected the sourcing credit; the change and its reason are in the history')
+assert((await api(`/api/admin/talent/candidates/${up.candidateId}/assign`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recruiterId: hr.id }) })).status === 200, 'HR manager assigned themself as the working recruiter')
+assert((await api('/api/admin/referrals?all=true')).status === 200 && ((await (await api('/api/admin/referrals?all=true')).json()) as { items: { id: string }[] }).items.some((l) => l.id === link.id), 'HR manager sees everyone\'s referral links')
+await api('/api/admin/auth/logout', { method: 'POST' })
+cookie = ''
+await api(`/api/admin/team/${member.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ is_active: true }) })
+cookie = hrCookieSaved
+await api(`/api/admin/team/${member.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ is_active: true }) })
+cookie = ''
+r = await api('/api/admin/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `viewer-${stamp}@example.com`, password: member.tempPassword }) })
+assert(r.status === 200, 'viewer (now also interviewer) signs in')
+assert((await api(`/api/admin/talent/candidates/${up.candidateId}/attribution`)).status === 200, 'viewer can read who sourced a candidate')
+assert((await api(`/api/admin/talent/candidates/${up.candidateId}/attribution`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sourcedBy: null, reason: 'viewer tries to erase credit' }) })).status === 403, 'viewer cannot correct ownership')
+assert((await api('/api/admin/referrals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'E2E viewer link' }) })).status === 403, 'viewer cannot create referral links')
+assert((await api(`/api/admin/placements/${autoPl!.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'cancelled' }) })).status === 403, 'viewer cannot edit placements')
+await api('/api/admin/auth/logout', { method: 'POST' })
+cookie = hrCookieSaved
+await api(`/api/admin/team/${member.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ is_active: false }) })
+// placements: credit changes need a reason; the sourcing credit on the placement is frozen at hire time
+assert((await api(`/api/admin/placements/${autoPl!.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ creditSplit: { sourcing: 70, closing: 30 } }) })).status === 400, 'changing a credit split without a reason is refused')
+r = await api(`/api/admin/placements/${autoPl!.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ creditSplit: { sourcing: 70, closing: 30 }, sourcingRecruiterId: hr.id, status: 'started', startDate: '2026-12-01', reason: 'e2e: agreed split after review' }) })
+const patched = await j(r) as PlacementT
+assert(r.status === 200 && patched.credit_split.sourcing === 70 && patched.sourcing_recruiter_id === hr.id && patched.status === 'started', 'placement updated with a reason')
+assert((await api(`/api/admin/placements/${autoPl!.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ creditSplit: { sourcing: 70, closing: 40 }, reason: 'bad maths' }) })).status === 400, 'splits must add up to 100')
+r = await api('/api/admin/placements', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ candidateId: up.candidateId, jobId: job.id, engagementType: 'contract_staffing', creditSplit: { sourcing: 100, closing: 0 }, notes: 'e2e manual placement' }) })
+const manual = await j(r) as PlacementT
+assert(r.status === 201 && manual.sourcing_recruiter_id === hr.id && manual.engagement_type === 'contract_staffing', 'a manual placement freezes the candidate\'s current sourcing credit')
+const mySummary = await (await api('/api/admin/attribution/me')).json() as { sourced: number; closing_credits: number; active_links: number }
+assert(mySummary.sourced >= 1 && mySummary.closing_credits >= 1 && mySummary.active_links >= 0, 'recruiter summary counts sourced candidates and placement credits')
+// AI drafts (only when a model is configured): summary on the candidate, interview questions on the application
+if (aiLive) {
+  r = await api(`/api/admin/talent/candidates/${talentCid}/summary`, { method: 'POST' })
+  const summary = await j(r) as { summary: string; model: string; strengths: string[] }
+  assert(r.status === 200 && summary.summary.length > 20 && summary.model.length > 0, `AI drafted a candidate summary (${summary.model})`)
+  assert(((await (await api(`/api/admin/talent/candidates/${talentCid}`)).json()) as { candidate: { ai_summary: { summary: string } | null } }).candidate.ai_summary?.summary === summary.summary, 'the draft is stored on the profile with its model and time')
+  r = await api(`/api/admin/applications/${app.applicationId}/interview-questions`, { method: 'POST' })
+  const qset = await j(r) as { questions: { question: string; dimension: string }[]; model: string }
+  assert(r.status === 201 && qset.questions.length >= 3 && qset.questions.every((q) => q.question.length > 10), `AI drafted ${qset.questions.length} interview questions`)
+  assert(((await (await api(`/api/admin/applications/${app.applicationId}/interview-questions`)).json()) as { items: unknown[] }).items.length >= 1, 'question sets are listed on the application')
+} else {
+  assert((await api(`/api/admin/talent/candidates/${talentCid}/summary`, { method: 'POST' })).status === 400, 'without a model the AI draft is refused with a clear message (never faked)')
+}
 await api(`/api/admin/team/${hr.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ is_active: false }) })
 await api(`/api/admin/team/${emp.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ is_active: false }) })
 

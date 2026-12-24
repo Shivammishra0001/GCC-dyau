@@ -17,6 +17,7 @@ import { listNotifications, markAllRead } from '../../services/notifications.js'
 import { getResumeMeta, readResume } from '../../services/resumes.js'
 import { logActivity } from '../../services/activity.js'
 import { assertCanViewApplication, heldRoles, requirePermission } from '../../services/rbac.js'
+import { attributionRoutes } from './attribution.js'
 import { adminAuthRoutes } from './auth.js'
 import { integrationRoutes } from './integrations.js'
 import { recruitmentRoutes } from './recruitment.js'
@@ -39,6 +40,7 @@ export function adminRoutes(ctx: AppContext) {
   r.use(talentStorageRoutes(ctx))
   r.use(talentRoutes(ctx))
   r.use(workforceRoutes(ctx))
+  r.use(attributionRoutes(ctx))
 
   // ---- dashboard / analytics / activity / notifications ----
   r.get('/dashboard', wrap(async (_req, res) => res.json(await dashboardStats(ctx.db))))

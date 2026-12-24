@@ -8,8 +8,8 @@ import { logActivity } from '../activity.js'
  * related row to the primary record, fills the primary's empty fields from the duplicate, keeps the duplicate as an
  * archived pointer (`merged_into`) and stores a snapshot so the merge can be undone.
  */
-const ID_TABLES = ['applications', 'resumes', 'candidate_submissions', 'processing_events', 'candidate_notes', 'candidate_status_history', 'candidate_field_history', 'import_items', 'sourced_profiles', 'candidate_experience', 'candidate_education', 'candidate_certifications'] as const
-const BIGINT_ID_TABLES = new Set(['processing_events', 'candidate_status_history', 'candidate_field_history'])
+const ID_TABLES = ['applications', 'resumes', 'candidate_submissions', 'processing_events', 'candidate_notes', 'candidate_status_history', 'candidate_field_history', 'import_items', 'sourced_profiles', 'candidate_experience', 'candidate_education', 'candidate_certifications', 'placements', 'attribution_history'] as const
+const BIGINT_ID_TABLES = new Set(['processing_events', 'candidate_status_history', 'candidate_field_history', 'attribution_history'])
 const FILLABLE = ['phone', 'headline', 'location', 'city', 'country', 'current_designation', 'current_company', 'total_experience_years', 'preferred_location', 'notice_period', 'professional_summary', 'linkedin'] as const
 
 type Snapshot = {
@@ -19,6 +19,8 @@ type Snapshot = {
   filled: string[]
   demotedResumes: string[]
   duplicateRowIds: string[]
+  /** primary's ownership fields before the merge, present only when the duplicate's earlier first touch replaced them */
+  attribution?: { sourced_by: string | null; sourced_at: string | null; acquisition_channel: string | null; referral_link_id: string | null }
 }
 
 export async function listDuplicates(db: Queryable, f: { status?: string; limit: number; offset: number }) {
@@ -45,6 +47,22 @@ export async function dismissDuplicate(db: Queryable, id: string, adminId: strin
 }
 
 /** Merges `duplicateId` into `primaryId`. Returns the merge id (for undo). */
+/**
+ * Ownership survives a merge: the earliest first touch wins (BUSINESS_RULES R2.1). When the duplicate was sourced earlier,
+ * its channel / time / recruiter move to the primary and the change is written to attribution_history as kind "merge".
+ * The snapshot keeps the primary's previous values so undo can restore them.
+ */
+async function mergeAttribution(tx: Queryable, primary: Record<string, unknown>, dup: Record<string, unknown>, adminId: string) {
+  const pAt = primary.sourced_at ? new Date(primary.sourced_at as string).getTime() : null
+  const dAt = dup.sourced_at ? new Date(dup.sourced_at as string).getTime() : null
+  if (dAt == null || (pAt != null && pAt <= dAt)) return false
+  await tx.query('UPDATE candidates SET sourced_by = $2, sourced_at = $3, acquisition_channel = $4, referral_link_id = $5 WHERE id = $1',
+    [primary.id, dup.sourced_by ?? null, dup.sourced_at, dup.acquisition_channel ?? null, dup.referral_link_id ?? null])
+  await tx.query('INSERT INTO attribution_history (candidate_id, field, kind, from_value, to_value, reason, changed_by) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+    [primary.id, 'sourced_by', 'merge', (primary.sourced_by as string | null) ?? null, (dup.sourced_by as string | null) ?? null, `earlier first touch (${dup.acquisition_channel ?? 'unknown'}) from merged record ${dup.reference ?? dup.id}`, adminId])
+  return true
+}
+
 export async function mergeCandidates(pool: Db, primaryId: string, duplicateId: string, adminId: string) {
   if (primaryId === duplicateId) throw badRequest('A candidate cannot be merged into itself')
   const mergeId = await withTransaction(pool, async (tx) => {
@@ -88,6 +106,7 @@ export async function mergeCandidates(pool: Db, primaryId: string, duplicateId: 
       }
     }
     await tx.query(`UPDATE candidates SET skills = ARRAY(SELECT skill FROM candidate_skills WHERE candidate_id = $1 ORDER BY skill), updated_at = now() WHERE id = $1`, [primaryId])
+    if (await mergeAttribution(tx, primary, dup, adminId)) snap.attribution = { sourced_by: (primary.sourced_by as string | null) ?? null, sourced_at: primary.sourced_at ? new Date(primary.sourced_at as string).toISOString() : null, acquisition_channel: (primary.acquisition_channel as string | null) ?? null, referral_link_id: (primary.referral_link_id as string | null) ?? null }
     // 4. the duplicate becomes an archived pointer; pending duplicate rows between the pair are resolved, others re-pointed
     await tx.query(`UPDATE candidates SET merged_into = $2, archived_at = now(), candidate_status = 'archived', updated_at = now() WHERE id = $1`, [duplicateId, primaryId])
     const pair = await tx.query<{ id: string }>(`UPDATE candidate_duplicates SET status = 'merged', resolved_by = $3, resolved_at = now() WHERE status = 'pending' AND ((candidate_id = $1 AND duplicate_id = $2) OR (candidate_id = $2 AND duplicate_id = $1)) RETURNING id::text AS id`, [primaryId, duplicateId, adminId])
@@ -119,6 +138,10 @@ export async function undoMerge(pool: Db, mergeId: string, adminId: string) {
     for (const k of s.filled) {
       await tx.query(`UPDATE candidates SET ${k} = NULL WHERE id = $1`, [m.primary_id])
       await tx.query('INSERT INTO candidate_field_history (candidate_id, field, old_value, new_value, reason, changed_by) VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6)', [m.primary_id, k, JSON.stringify(s.candidate[k] ?? null), JSON.stringify(null), 'merge undone', adminId])
+    }
+    if (s.attribution) {
+      await tx.query('UPDATE candidates SET sourced_by = $2, sourced_at = $3, acquisition_channel = $4, referral_link_id = $5 WHERE id = $1', [m.primary_id, s.attribution.sourced_by, s.attribution.sourced_at, s.attribution.acquisition_channel, s.attribution.referral_link_id])
+      await tx.query('INSERT INTO attribution_history (candidate_id, field, kind, from_value, to_value, reason, changed_by) VALUES ($1, $2, $3, $4, $5, $6, $7)', [m.primary_id, 'sourced_by', 'merge', null, s.attribution.sourced_by, 'merge undone: previous ownership restored', adminId])
     }
     for (const id of [m.primary_id, m.merged_id]) await tx.query(`UPDATE candidates SET skills = ARRAY(SELECT skill FROM candidate_skills WHERE candidate_id = $1 ORDER BY skill), updated_at = now() WHERE id = $1`, [id])
     await tx.query(`UPDATE candidates SET merged_into = NULL, archived_at = NULL, candidate_status = $2, updated_at = now() WHERE id = $1`, [m.merged_id, (s.candidate.candidate_status as string) ?? 'new'])
