@@ -137,3 +137,21 @@ Retries and timeouts: the browser client does not retry automatically; public fo
 
 ## Admin — Talent Data Bank (`/api/admin/talent`, session required)
 See `docs/TALENT_DATA_BANK.md` §8 for the endpoint list and §6 for permissions. All list endpoints paginate; `POST /talent/candidates/query` takes the validated filter object (`candidateFilters`) as JSON; `POST /talent/search/translate` returns the filters a sentence was translated into plus optional semantic hits — the client then runs the normal query with them.
+
+## Admin — Workforce 360 foundation (`/api/admin`, session required; Phase 1, 24 Dec 2026)
+
+Roles are additive: `/auth/login` and `/auth/me` return `user.roles` (every held role) and `workspace` (where the UI lands: `/admin/dashboard`, `/admin/hr`, `/admin/finance`, `/portal`, `/client`). Accounts holding only portal roles (`employee`, `client`) receive `403 This account has no workspace yet` at admin sign-in until their portals ship.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/features` | any session | `{ items: [{ key, enabled, description, updated_at, updated_by_email }] }` — 15 module switches |
+| PUT | `/features/:key` | `features.manage` | body `{ enabled }`; unknown key → 404; routes of a switched-off module answer 403 |
+| GET | `/team/assignable-roles` | `team.manage` | `{ roles }` the caller may grant (admins: all but super_admin; HR managers: recruiter, interviewer, viewer, employee) |
+| POST | `/team` | `team.manage` | existing, now accepts `roles: Role[]` (additional roles); every role must be within the caller's ceiling (403 otherwise) |
+| PATCH | `/team/:id` | `team.manage` | existing, now accepts `roles`; a member holding a role above the caller's ceiling cannot be managed |
+| GET | `/org/entities?all=true` | `org.view` | GCC legal entities (`code, name, country, state, city, address, tax_id, registration_no, currency, timezone, is_active, scoped_users`) |
+| POST | `/org/entities` | `org.manage` | `{ code, name, country (ISO-2), currency (ISO-3), state?, city?, address?, taxId?, registrationNo?, timezone?, isActive? }`; duplicate code → 409 |
+| PATCH | `/org/entities/:id` | `org.manage` | partial update |
+| PUT | `/org/users/:id/scopes` | `org.manage` | `{ entityIds }` — empty = unrestricted; scope is loaded into the session on every request |
+| GET | `/hr/overview` | `hr.view` + module `hr_workspace` | `{ counts, mine, stages, recentSubmissions, myInterviews }` — all live counts |
+| GET | `/applications?assignedTo=me|<uuid>` | `applications.view` | existing list, new filter |

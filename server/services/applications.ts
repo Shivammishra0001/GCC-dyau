@@ -74,9 +74,10 @@ const appSelect = `
   c.id AS candidate_id, c.full_name, c.email, c.phone, c.location AS candidate_location, c.headline, c.linkedin,
   (SELECT r.id FROM resumes r WHERE r.application_id = a.id ORDER BY r.uploaded_at DESC LIMIT 1) AS resume_id`
 
-export async function listApplications(db: Queryable, f: { status?: string; jobId?: string; q?: string; limit: number; offset: number }) {
+export async function listApplications(db: Queryable, f: { status?: string; jobId?: string; q?: string; assignedTo?: string; limit: number; offset: number }) {
   const where: string[] = []
   const params: unknown[] = []
+  if (f.assignedTo) { params.push(f.assignedTo); where.push(`a.assigned_recruiter_id = $${params.length}`) }
   if (f.status) { params.push(f.status); where.push(`a.status = $${params.length}::application_status`) }
   if (f.jobId) { params.push(f.jobId); where.push(`a.job_id = $${params.length}`) }
   if (f.q) { params.push(`%${f.q.toLowerCase()}%`); where.push(`(lower(c.full_name) LIKE $${params.length} OR c.email::text LIKE $${params.length})`) }

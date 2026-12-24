@@ -1,9 +1,23 @@
 import { adminApi, api, ApiError } from '../lib/api'
 
-export type AdminUser = { id: string; email: string; name: string; role: Role; last_login_at: string | null }
+export type AdminUser = { id: string; email: string; name: string; role: Role; roles: Role[]; last_login_at: string | null }
 export type JobStatus = 'draft' | 'published' | 'paused' | 'closed' | 'archived'
-export type Role = 'super_admin' | 'admin' | 'recruiter' | 'interviewer' | 'viewer'
-export const roleLabels: Record<Role, string> = { super_admin: 'Super admin', admin: 'Admin', recruiter: 'Recruiter', interviewer: 'Interviewer', viewer: 'Viewer' }
+export type Role = 'super_admin' | 'admin' | 'recruiter' | 'interviewer' | 'viewer' | 'hr_manager' | 'operations_manager' | 'project_manager' | 'finance_manager' | 'finance_executive' | 'employee' | 'client'
+export const roleLabels: Record<Role, string> = { super_admin: 'Super admin', admin: 'Admin', recruiter: 'Recruiter', interviewer: 'Interviewer', viewer: 'Viewer', hr_manager: 'HR manager', operations_manager: 'Operations manager', project_manager: 'Project manager', finance_manager: 'Finance manager', finance_executive: 'Finance executive', employee: 'Employee / contractor', client: 'Client' }
+/** Portal roles hold no admin permission; their portals arrive in later phases. */
+export const portalRoles: Role[] = ['employee', 'client']
+export const hasRole = (u: { roles?: Role[]; role: Role } | null | undefined, ...any: Role[]) => Boolean(u && (u.roles ?? [u.role]).some((r) => any.includes(r)))
+export type FeatureKey = 'hr_workspace' | 'attribution' | 'clients' | 'projects' | 'onboarding' | 'employee_portal' | 'attendance' | 'leave' | 'timesheets' | 'payroll' | 'invoicing' | 'incentives' | 'client_portal' | 'finance_workspace' | 'analytics_ai'
+export type FeatureFlag = { key: FeatureKey; enabled: boolean; description: string; updated_at: string; updated_by_email: string | null }
+export type LegalEntity = { id: string; code: string; name: string; country: string; state: string | null; city: string | null; address: string | null; tax_id: string | null; registration_no: string | null; currency: string; timezone: string; is_active: boolean; created_at: string; updated_at: string; scoped_users?: number }
+export type LegalEntityInput = { code: string; name: string; country: string; state?: string | null; city?: string | null; address?: string | null; taxId?: string | null; registrationNo?: string | null; currency: string; timezone: string; isActive: boolean }
+export type HrOverview = {
+  counts: { open_requirements: number; draft_requirements: number; open_vacancies: number; new_applications: number; applications_7d: number; in_process: number; offers_open: number; hires_this_month: number; interviews_7d: number; talent_bank: number; submissions_needing_review: number; submissions_7d: number }
+  mine: { my_open_applications: number; my_candidates: number; my_requirements: number; my_follow_ups_due: number }
+  stages: { status: string; count: number }[]
+  recentSubmissions: { reference: string; kind: string; status: string; created_at: string; candidate_id: string; full_name: string; candidate_reference: string }[]
+  myInterviews: { id: string; scheduled_at: string; mode: string; round: string | null; full_name: string; job_title: string; application_id: string }[]
+}
 export type Weights = { mandatorySkills: number; experience: number; preferredSkills: number; projects: number; certifications: number }
 export type WorkMode = 'on_site' | 'remote' | 'hybrid'
 export type SalaryPeriod = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'yearly'
@@ -74,7 +88,7 @@ export type Structured = { fullName: string | null; emails: string[]; phones: st
 export type Screening = { ai_status: AiStatus; ai_score: string | null; ai_evaluation_id: string | null; screening_decision: string | null; screened_at: string | null; evaluations: Evaluation[]; extraction: { status: string; extractor: string; structured: Structured | null; textLength: number } | null; aiConfigured: boolean; aiProvider: string }
 export type PipelineCard = { id: string; status: AppStatus; priority: 'low' | 'normal' | 'high'; follow_up_at: string | null; ai_status: AiStatus; ai_score: string | null; submitted_at: string; status_changed_at: string; assigned_recruiter_id: string | null; recruiter_name: string | null; candidate_id: string; full_name: string; email: string; headline: string | null; job_id: string; job_title: string; job_location: string; skills: string[] | null; experience_years: string | null; resume_id: string | null; next_interview_at: string | null }
 export type Interviewer = { id: string; name: string; email: string; role: Role; timezone: string; calendar_connected: boolean }
-export type TeamMember = { id: string; email: string; name: string; role: Role; is_active: boolean; timezone: string; last_login_at: string | null; created_at: string; open_assignments: number; upcoming_interviews: number; calendar_status: string | null }
+export type TeamMember = { id: string; email: string; name: string; role: Role; roles: Role[]; entity_scopes: string[]; is_active: boolean; timezone: string; last_login_at: string | null; created_at: string; open_assignments: number; upcoming_interviews: number; calendar_status: string | null }
 export type AutomationSettings = { autoScreening: boolean; autoMoveToReview: boolean; notifyRecruiterOnReview: boolean; emailCandidateOnReceipt: boolean; emailCandidateOnDecision: boolean; reminderHours: number[]; weights: Weights }
 export type QueueJob = { id: number; type: string; status: string; attempts: number; max_attempts: number; run_at: string; locked_at: string | null; last_error: string | null; idempotency_key: string | null; payload: Record<string, unknown>; result: unknown; created_at: string; updated_at: string }
 export type Delivery = { id: string; channel: string; template_key: string; recipient: string; subject: string; status: string; provider: string | null; provider_message_id: string | null; error: string | null; related_type: string | null; related_id: string | null; sent_at: string | null; created_at: string }
@@ -176,7 +190,16 @@ const qs = (o: Record<string, string | number | undefined>) => {
 }
 
 export const admin = {
-  login: (email: string, password: string) => adminApi.post<{ user: AdminUser }>('/auth/login', { email, password }),
+  login: (email: string, password: string) => adminApi.post<{ user: AdminUser; workspace: string }>('/auth/login', { email, password }),
+  // ---- Workforce 360 foundation ----
+  features: () => adminApi.get<{ items: FeatureFlag[] }>('/features').then((r) => r.items),
+  setFeature: (key: FeatureKey, enabled: boolean) => adminApi.put<FeatureFlag>(`/features/${key}`, { enabled }),
+  assignableRoles: () => adminApi.get<{ roles: Role[] }>('/team/assignable-roles').then((r) => r.roles),
+  entities: (all = false) => adminApi.get<{ items: LegalEntity[] }>(`/org/entities${all ? '?all=true' : ''}`).then((r) => r.items),
+  createEntity: (body: LegalEntityInput) => adminApi.post<LegalEntity>('/org/entities', body),
+  updateEntity: (id: string, body: Partial<LegalEntityInput>) => adminApi.patch<LegalEntity>(`/org/entities/${id}`, body),
+  setUserScopes: (id: string, entityIds: string[]) => adminApi.put<{ entityIds: string[] }>(`/org/users/${id}/scopes`, { entityIds }),
+  hrOverview: () => adminApi.get<HrOverview>('/hr/overview'),
   logout: () => adminApi.post<void>('/auth/logout'),
   me: () => adminApi.get<{ user: AdminUser }>('/auth/me'),
   changePassword: (currentPassword: string, newPassword: string) => adminApi.post<{ ok: true }>('/auth/change-password', { currentPassword, newPassword }),
@@ -246,7 +269,7 @@ export const admin = {
   sourcingSchedules: () => adminApi.get<SourcingSchedule[]>('/scraping/schedules'),
   saveSchedule: (b: { id?: string; jobId: string; frequency: SourcingSchedule['frequency']; sources: string[]; criteria: SearchCriteria; maxResults: number; enabled: boolean }) => (b.id ? adminApi.put<SourcingSchedule>(`/scraping/schedules/${b.id}`, b) : adminApi.post<SourcingSchedule>('/scraping/schedules', b)),
   deleteSchedule: (id: string) => adminApi.del(`/scraping/schedules/${id}`),
-  applications: (f: { page?: number; status?: string; jobId?: string; q?: string }) => adminApi.get<Paged<ApplicationRow>>(`/applications${qs({ limit: 25, ...f })}`),
+  applications: (f: { page?: number; status?: string; jobId?: string; q?: string; assignedTo?: string }) => adminApi.get<Paged<ApplicationRow>>(`/applications${qs({ limit: 25, ...f })}`),
   application: (id: string) => adminApi.get<ApplicationDetail>(`/applications/${id}`),
   setApplicationStatus: (id: string, status: AppStatus, note?: string) => adminApi.post<{ status: AppStatus }>(`/applications/${id}/status`, { status, note }),
   addNote: (id: string, body: string) => adminApi.post(`/applications/${id}/notes`, { body }),
@@ -282,8 +305,8 @@ export const admin = {
   rescheduleInterview: (id: string, scheduledAt: string) => adminApi.post<Interview>(`/interviews/${id}/reschedule`, { scheduledAt }),
   closeInterview: (id: string, status: 'cancelled' | 'no_show' | 'completed') => adminApi.post<Interview>(`/interviews/${id}/close`, { status }),
   team: () => adminApi.get<TeamMember[]>('/team'),
-  createMember: (body: { email: string; name: string; role: Role; timezone?: string }) => adminApi.post<{ id: string; tempPassword: string }>('/team', body),
-  updateMember: (id: string, patch: { name?: string; role?: Role; is_active?: boolean; timezone?: string }) => adminApi.patch<TeamMember>(`/team/${id}`, patch),
+  createMember: (body: { email: string; name: string; role: Role; roles?: Role[]; timezone?: string }) => adminApi.post<{ id: string; tempPassword: string }>('/team', body),
+  updateMember: (id: string, patch: { name?: string; role?: Role; roles?: Role[]; is_active?: boolean; timezone?: string }) => adminApi.patch<TeamMember>(`/team/${id}`, patch),
   resetMemberPassword: (id: string) => adminApi.post<{ tempPassword: string }>(`/team/${id}/reset-password`),
   integrations: () => adminApi.get<Integrations>('/integrations'),
   googleConnectUrl: () => adminApi.get<{ url: string }>('/integrations/google/connect'),

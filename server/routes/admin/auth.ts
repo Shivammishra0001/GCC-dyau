@@ -7,6 +7,7 @@ import { loginLimiter } from '../../middleware/rateLimit.js'
 import { logActivity } from '../../services/activity.js'
 import { authenticate, changePassword, consumeResetToken, createResetToken, findAdminByEmail, getAdmin, verifyPassword } from '../../services/auth.js'
 import { sendEmail } from '../../services/notifications.js'
+import { portalOnly, workspaceFor, type Role } from '../../services/rbac.js'
 
 const password = z.string().min(8, 'Use at least 8 characters').max(200)
 
@@ -16,11 +17,13 @@ export function adminAuthRoutes(ctx: AppContext) {
   r.post('/login', loginLimiter, validate(z.object({ email: z.string().trim().email(), password: z.string().min(1).max(200) })), wrap(async (req, res) => {
     const { email, password } = req.body as { email: string; password: string }
     const user = await authenticate(ctx.db, email, password, clientIp(req))
+    // employee / client portals arrive in later phases; until then such accounts get a clear refusal, not an empty admin shell
+    if (portalOnly(user.roles as Role[])) return res.status(403).json({ error: 'This account has no workspace yet. Employee and client portals are not enabled on this system.' })
     await new Promise<void>((resolve, reject) => req.session.regenerate((e) => (e ? reject(e) : resolve())))
     req.session.adminId = user.id
     req.session.loginAt = Date.now()
     await logActivity(ctx.db, { actorType: 'admin', actorId: user.id, action: 'auth.login', ip: clientIp(req) })
-    res.json({ user })
+    res.json({ user, workspace: workspaceFor(user.roles as Role[]) })
   }))
 
   r.post('/logout', wrap(async (req, res) => {
@@ -37,7 +40,7 @@ export function adminAuthRoutes(ctx: AppContext) {
       req.session.destroy(() => {})
       return res.status(401).json({ error: 'Session expired' })
     }
-    res.json({ user })
+    res.json({ user, workspace: workspaceFor(user.roles as Role[]) })
   }))
 
   r.post('/change-password', requireAdmin, validate(z.object({ currentPassword: z.string().min(1), newPassword: password })), wrap(async (req, res) => {

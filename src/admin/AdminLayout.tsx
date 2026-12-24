@@ -1,21 +1,28 @@
-import { Activity, BarChart3, Bell, Briefcase, CalendarDays, Copy, Database, FileText, FolderInput, Inbox, KanbanSquare, LayoutDashboard, LogOut, Mail, Menu, Plug, Radar, Search, Settings, Sparkles, Target, UserCog, Users, Workflow, X } from 'lucide-react'
+import { Activity, BarChart3, Bell, Briefcase, Building2, Landmark, CalendarDays, Copy, Database, FileText, FolderInput, Inbox, KanbanSquare, LayoutDashboard, LogOut, Mail, Menu, Plug, Radar, Search, Settings, Sparkles, Target, UserCog, Users, Workflow, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { Logo } from '../components/brand/Logo'
 import { cn } from '../lib/cn'
-import { admin, type Role } from './api'
+import { admin, type FeatureKey, type Role } from './api'
 import { useAdminAuth } from './auth'
 
-type NavItem = { to: string; label: string; icon: typeof LayoutDashboard; roles?: Role[] }
-const ALL: Role[] = ['super_admin', 'admin', 'recruiter', 'interviewer', 'viewer']
-const STAFF: Role[] = ['super_admin', 'admin', 'recruiter']
+type NavItem = { to: string; label: string; icon: typeof LayoutDashboard; roles?: Role[]; feature?: FeatureKey }
+const ALL: Role[] = ['super_admin', 'admin', 'recruiter', 'interviewer', 'viewer', 'hr_manager', 'operations_manager', 'project_manager', 'finance_manager', 'finance_executive']
+const STAFF: Role[] = ['super_admin', 'admin', 'hr_manager', 'recruiter']
 const ADMINS: Role[] = ['super_admin', 'admin']
-/** Sidebar groups mirror the recruitment workflow. Visibility follows the server-side permission matrix (services/rbac.ts); the API enforces it regardless. */
+const HR_ADMINS: Role[] = ['super_admin', 'admin', 'hr_manager']
+/**
+ * Sidebar groups mirror the recruitment workflow. Visibility follows the server-side permission matrix (services/rbac.ts) —
+ * an item shows when ANY held role is listed — and module switches (feature flags); the API enforces both regardless.
+ */
 export const navGroups: { title: string; items: NavItem[] }[] = [
+  { title: 'HR Workspace', items: [
+    { to: '/admin/hr', label: 'HR Overview', icon: Building2, roles: [...STAFF, 'operations_manager'], feature: 'hr_workspace' },
+  ] },
   { title: 'Recruitment Operations', items: [
     { to: '/admin/dashboard', label: 'Overview', icon: LayoutDashboard, roles: ALL },
     { to: '/admin/pipeline', label: 'Candidate Pipeline', icon: KanbanSquare, roles: ALL },
-    { to: '/admin/jobs', label: 'Job Management', icon: Briefcase, roles: [...STAFF, 'viewer'] },
+    { to: '/admin/jobs', label: 'Job Management', icon: Briefcase, roles: [...STAFF, 'viewer', 'operations_manager'] },
     { to: '/admin/applications', label: 'Applications', icon: Inbox, roles: ALL },
     { to: '/admin/candidates', label: 'Candidates', icon: Users, roles: [...STAFF, 'viewer'] },
     { to: '/admin/interviews', label: 'Interview Scheduling', icon: CalendarDays, roles: ALL },
@@ -34,9 +41,10 @@ export const navGroups: { title: string; items: NavItem[] }[] = [
     { to: '/admin/automation', label: 'Automation Workflows', icon: Workflow, roles: ADMINS },
   ] },
   { title: 'Management', items: [
-    { to: '/admin/team', label: 'Team Members', icon: UserCog, roles: ADMINS },
-    { to: '/admin/reports', label: 'Reports & Analytics', icon: BarChart3, roles: [...STAFF, 'viewer'] },
-    { to: '/admin/activities', label: 'Activity Log', icon: Activity, roles: ADMINS },
+    { to: '/admin/team', label: 'Team Members', icon: UserCog, roles: HR_ADMINS },
+    { to: '/admin/organisation', label: 'Organisation', icon: Landmark, roles: ALL, feature: 'hr_workspace' },
+    { to: '/admin/reports', label: 'Reports & Analytics', icon: BarChart3, roles: [...STAFF, 'viewer', 'operations_manager', 'finance_manager'] },
+    { to: '/admin/activities', label: 'Activity Log', icon: Activity, roles: HR_ADMINS },
     { to: '/admin/content', label: 'Website Content', icon: FileText, roles: ADMINS },
     { to: '/admin/integrations', label: 'Integrations', icon: Plug, roles: ALL },
     { to: '/admin/settings', label: 'Settings', icon: Settings, roles: ALL },
@@ -55,6 +63,8 @@ export function AdminLayout() {
   const setOpen = (v: boolean) => setOpenAt(v ? location.key : null)
   const [notif, setNotif] = useState<{ unread: number; items: { id: string; title: string; body: string | null; link: string | null; created_at: string; read_at: string | null }[] }>({ unread: 0, items: [] })
   const [showNotif, setShowNotif] = useState(false)
+  const [features, setFeatures] = useState<Partial<Record<FeatureKey, boolean>>>({})
+  useEffect(() => { admin.features().then((items) => setFeatures(Object.fromEntries(items.map((f) => [f.key, f.enabled])))).catch(() => {}) }, [])
 
   useEffect(() => {
     const load = () => admin.notifications().then(setNotif).catch(() => {})
@@ -77,7 +87,8 @@ export function AdminLayout() {
         </div>
         <nav className="h-[calc(100vh-3.5rem-5.5rem)] overflow-y-auto p-2">
           {navGroups.map((g) => {
-            const items = g.items.filter((n) => !n.roles || (user && n.roles.includes(user.role)))
+            const held = user ? (user.roles ?? [user.role]) : []
+            const items = g.items.filter((n) => (!n.roles || n.roles.some((r) => held.includes(r))) && (!n.feature || features[n.feature]))
             if (!items.length) return null
             return (
               <div key={g.title} className="mb-3">
@@ -94,7 +105,7 @@ export function AdminLayout() {
         <div className="absolute inset-x-0 bottom-0 border-t border-line p-3 text-xs text-stone">
           <p className="truncate font-semibold text-ink">{user?.name}</p>
           <p className="truncate">{user?.email}</p>
-          <p className="mt-0.5 capitalize">{user?.role.replace('_', ' ')}</p>
+          <p className="mt-0.5 capitalize">{(user?.roles ?? (user ? [user.role] : [])).map((r) => r.replace(/_/g, ' ')).join(' · ')}</p>
           <Link to="/" className="mt-2 inline-block text-xs underline">View website</Link>
         </div>
       </aside>

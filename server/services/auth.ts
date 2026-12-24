@@ -11,7 +11,7 @@ const WINDOW_MIN = 15
 export const hashPassword = (pw: string) => bcrypt.hash(pw, BCRYPT_COST)
 export const verifyPassword = (pw: string, hash: string) => bcrypt.compare(pw, hash)
 
-export type AdminUser = { id: string; email: string; name: string; role: string; is_active: boolean; last_login_at: string | null; created_at: string }
+export type AdminUser = { id: string; email: string; name: string; role: string; roles: string[]; is_active: boolean; last_login_at: string | null; created_at: string }
 
 export async function findAdminByEmail(db: Queryable, email: string) {
   const r = await db.query('SELECT * FROM admin_users WHERE email = $1', [email])
@@ -19,7 +19,10 @@ export async function findAdminByEmail(db: Queryable, email: string) {
 }
 
 export async function getAdmin(db: Queryable, id: string) {
-  const r = await db.query('SELECT id, email, name, role, is_active, last_login_at, created_at FROM admin_users WHERE id = $1', [id])
+  const r = await db.query(
+    `SELECT u.id, u.email, u.name, u.role, u.is_active, u.last_login_at, u.created_at,
+       (SELECT array_agg(x.role ORDER BY x.role) FROM (SELECT u.role UNION SELECT ur.role FROM user_roles ur WHERE ur.user_id = u.id) x) AS roles
+     FROM admin_users u WHERE u.id = $1`, [id])
   return r.rows[0] as AdminUser | undefined
 }
 
@@ -44,8 +47,7 @@ export async function authenticate(db: Queryable, email: string, password: strin
   await recordAttempt(db, email, ip, Boolean(ok && user?.is_active))
   if (!user || !ok || !user.is_active) throw unauthorized('Incorrect email or password.')
   await db.query('UPDATE admin_users SET last_login_at = now() WHERE id = $1', [user.id])
-  const { password_hash: _ph, ...safe } = user
-  return safe
+  return (await getAdmin(db, user.id))!
 }
 
 export async function upsertAdmin(db: Queryable, email: string, passwordHash: string, name = 'Administrator') {

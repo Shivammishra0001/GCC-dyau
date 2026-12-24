@@ -10,7 +10,7 @@ import { busyIntervals, deleteEvent, googleConfigured, isFree, suggestSlots, ups
 import { notify } from './notifications.js'
 import { cancelByKeyPrefix, enqueue } from './queue.js'
 import { readResume } from './resumes.js'
-import type { Role } from './rbac.js'
+import { can, type Role } from './rbac.js'
 import { computeSemanticSignal, type SemanticSignal } from './semantic.js'
 import { ensureSubmissionForApplication } from './talent/submissions.js'
 import { aiConfigured, analyseJob, deterministicEvaluation, getJobWeights, llmEvaluation, resolveAiProvider, saveEvaluation } from './screening.js'
@@ -199,8 +199,8 @@ export async function requestRescreen(db: Queryable, applicationId: string, admi
 /* ------------------------------------------------------------------ */
 /* Human decision (approve / hold / reject)                            */
 /* ------------------------------------------------------------------ */
-export async function decide(pool: Db, config: Config, applicationId: string, decision: 'approved' | 'hold' | 'rejected', reviewerId: string, role: Role | undefined, reason?: string) {
-  if (!role || !['super_admin', 'admin', 'recruiter'].includes(role)) throw forbidden('Only administrators and recruiters can record screening decisions.')
+export async function decide(pool: Db, config: Config, applicationId: string, decision: 'approved' | 'hold' | 'rejected', reviewerId: string, role: Role | readonly Role[] | undefined, reason?: string) {
+  if (!can(role, 'applications.decide')) throw forbidden('Only administrators, HR managers and recruiters can record screening decisions.')
   const s = await getAutomation(pool)
   return withTransaction(pool, async (tx) => {
     const cur = await tx.query<{ status: ApplicationStatus }>('SELECT status FROM applications WHERE id = $1 FOR UPDATE', [applicationId])
@@ -236,8 +236,8 @@ export async function availability(db: Queryable, config: Config, interviewerId:
 
 export type ScheduleInput = { applicationId: string; interviewerId: string | null; scheduledAt: Date; durationMin: number; mode: 'video' | 'phone' | 'in_person'; round: string; location?: string | null; notes?: string | null; timezone?: string }
 
-export async function scheduleInterview(pool: Db, config: Config, input: ScheduleInput, adminId: string, role: Role | undefined) {
-  if (!role || !['super_admin', 'admin', 'recruiter'].includes(role)) throw forbidden('Only administrators and recruiters can schedule interviews.')
+export async function scheduleInterview(pool: Db, config: Config, input: ScheduleInput, adminId: string, role: Role | readonly Role[] | undefined) {
+  if (!can(role, 'interviews.schedule')) throw forbidden('Only administrators, HR managers and recruiters can schedule interviews.')
   const app = await loadApp(pool, input.applicationId)
   if (!['shortlisted', 'interviewing', 'interviewed', 'on_hold'].includes(app.status)) throw conflict('Interviews can only be scheduled for shortlisted candidates. Record an Approve decision first.')
   const end = new Date(input.scheduledAt.getTime() + input.durationMin * 60_000)

@@ -36,7 +36,8 @@ export function LoginPage() {
     try {
       const r = await admin.login(email.trim(), password)
       setUser(r.user)
-      navigate(location.state?.from && location.state.from.startsWith('/admin') ? location.state.from : '/admin/dashboard', { replace: true })
+      // the server names the workspace for the user's roles (HR → /admin/hr, admins → /admin/dashboard); a deep link wins
+      navigate(location.state?.from && location.state.from.startsWith('/admin') ? location.state.from : (r.workspace?.startsWith('/admin') ? r.workspace : '/admin/dashboard'), { replace: true })
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Sign-in failed')
     } finally {

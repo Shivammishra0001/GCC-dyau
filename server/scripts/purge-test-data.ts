@@ -49,6 +49,7 @@ export async function purgeTestData(db: { query: (sql: string, params?: unknown[
   await run('jobs', `DELETE FROM jobs WHERE id IN (${testJobs})`) // before the documents: the job match depends on source_document_id
   await run('job_documents', `DELETE FROM job_documents WHERE original_filename ~ '^(E2E|UI)[ -]'`)
   await run('test_members', `DELETE FROM admin_users WHERE role <> 'super_admin' AND email::text LIKE '%@example.com'`)
+  await run('test_entities', `DELETE FROM legal_entities WHERE code LIKE 'E2E%'`)
   await run('orphan_resumes', `DELETE FROM resumes WHERE application_id IS NULL AND candidate_id NOT IN (SELECT id FROM candidates)`)
   await run('background_jobs', `DELETE FROM background_jobs WHERE status IN ('succeeded','cancelled','dead') OR (payload->>'applicationId') IS NOT NULL AND (payload->>'applicationId')::uuid NOT IN (SELECT id FROM applications) OR (payload->>'documentId') IS NOT NULL AND (payload->>'documentId')::uuid NOT IN (SELECT id FROM job_documents)`)
   await run('notification_deliveries', `DELETE FROM notification_deliveries WHERE recipient LIKE '%@example.com' OR related_id IS NOT NULL AND related_id NOT IN (SELECT id FROM applications UNION SELECT id FROM interviews)`)

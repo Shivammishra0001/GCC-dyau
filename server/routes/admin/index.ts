@@ -16,13 +16,14 @@ import { createJob, deleteJob, duplicateJob, getJob, jobInput, jobStatuses, list
 import { listNotifications, markAllRead } from '../../services/notifications.js'
 import { getResumeMeta, readResume } from '../../services/resumes.js'
 import { logActivity } from '../../services/activity.js'
-import { assertCanViewApplication, requirePermission } from '../../services/rbac.js'
+import { assertCanViewApplication, heldRoles, requirePermission } from '../../services/rbac.js'
 import { adminAuthRoutes } from './auth.js'
 import { integrationRoutes } from './integrations.js'
 import { recruitmentRoutes } from './recruitment.js'
 import { sourcingRoutes } from './sourcing.js'
 import { talentRoutes } from './talent.js'
 import { talentStorageRoutes } from './talentStorage.js'
+import { workforceRoutes } from './workforce.js'
 
 const page = z.object({ page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(100).default(25) })
 const uuid = z.object({ id: z.string().uuid() })
@@ -37,6 +38,7 @@ export function adminRoutes(ctx: AppContext) {
   r.use(integrationRoutes(ctx))
   r.use(talentStorageRoutes(ctx))
   r.use(talentRoutes(ctx))
+  r.use(workforceRoutes(ctx))
 
   // ---- dashboard / analytics / activity / notifications ----
   r.get('/dashboard', wrap(async (_req, res) => res.json(await dashboardStats(ctx.db))))
@@ -108,11 +110,11 @@ export function adminRoutes(ctx: AppContext) {
   }))
 
   // ---- applications ----
-  r.get('/applications', validate(page.extend({ status: z.enum(applicationStatuses).optional(), jobId: z.string().uuid().optional(), q: z.string().max(100).optional() }), 'query'), wrap(async (req, res) => {
-    const q = req.query as unknown as { page: number; limit: number; status?: string; jobId?: string; q?: string }
-    res.json(await listApplications(ctx.db, { ...q, limit: q.limit, offset: (q.page - 1) * q.limit }))
+  r.get('/applications', validate(page.extend({ status: z.enum(applicationStatuses).optional(), jobId: z.string().uuid().optional(), q: z.string().max(100).optional(), assignedTo: z.union([z.literal('me'), z.string().uuid()]).optional() }), 'query'), wrap(async (req, res) => {
+    const q = req.query as unknown as { page: number; limit: number; status?: string; jobId?: string; q?: string; assignedTo?: string }
+    res.json(await listApplications(ctx.db, { ...q, assignedTo: q.assignedTo === 'me' ? me(req) : q.assignedTo, limit: q.limit, offset: (q.page - 1) * q.limit }))
   }))
-  r.get('/applications/:id', requirePermission('applications.view'), validate(uuid, 'params'), wrap(async (req, res) => { await assertCanViewApplication(ctx.db, req.session.role, me(req), req.params.id as string); res.json(await getApplication(ctx.db, req.params.id as string)) }))
+  r.get('/applications/:id', requirePermission('applications.view'), validate(uuid, 'params'), wrap(async (req, res) => { await assertCanViewApplication(ctx.db, heldRoles(req), me(req), req.params.id as string); res.json(await getApplication(ctx.db, req.params.id as string)) }))
   r.post('/applications/:id/status', requirePermission('applications.review'), validate(uuid, 'params'), validate(z.object({ status: z.enum(applicationStatuses), note: z.string().max(2000).optional() })), wrap(async (req, res) => {
     const b = req.body as { status: typeof applicationStatuses[number]; note?: string }
     res.json(await updateApplicationStatus(ctx.db, req.params.id as string, b.status, me(req), b.note))

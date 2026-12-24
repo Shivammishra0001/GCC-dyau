@@ -1,6 +1,19 @@
 # DYAU — QA Report
 
-## Talent Data Bank + Find a Job category strip (23 Dec 2026, latest)
+## Workforce 360 — Phase 1: roles, organisation, HR workspace (24 Dec 2026, latest, branch `feature/workforce-360`)
+Environment: as below (local PostgreSQL 16, Ollama `qwen3:8b` + `bge-m3`, local storage). Baseline before changes: vitest 115/115, e2e 205/205 on `main` 397abde.
+
+| Check | Method | Result |
+|---|---|---|
+| `tsc` (app + server) · `oxlint` · `pnpm build` | type-check both projects, lint (only pre-existing warnings), production build | PASS |
+| `pnpm test` — 126 tests | previous 115 + rbac multi-role/ceiling/workspace (5), feature flags cache/guard (4), organisation scope/input (2) | PASS |
+| `pnpm test:e2e` — 231 assertions | previous 205 + Workforce section: 15 module switches (HR on, payroll off) → super admin toggles a module on/off, unknown key 404 → legal entity create (normalised IN/INR), duplicate code 409, patch → HR manager created with an extra recruiter role and scoped to the entity → portal-only employee account refused at sign-in ("no workspace") → HR manager signs in, `workspace=/admin/hr`, `/auth/me` lists both roles → HR overview live counts → `assignedTo=me` filter → HR manager reads entities/team, cannot create an admin, cannot smuggle finance as an extra role, can add interviewer to a viewer, cannot promote to admin, cannot change integrations or modules, can record decisions → switching `hr_workspace` off darkens `/hr/overview` (403) and on restores it | PASS (`E2E PASSED`) |
+| Browser — admin (`workforce1.mjs`) | login → sidebar shows the HR Workspace group and Organisation; `/admin/hr` renders counts, personal row, pipeline bars, workstreams, planned items; `/admin/organisation` creates an entity through the modal (row appears); Team page shows role badges and "You can grant: …" from the API; Settings → Modules shows 15 switches; `/admin/applications?assignedTo=me` toggle pressed; 390 px: no horizontal overflow; console: only the expected 401 from the session probe on the login page | PASS |
+| Migration 0010 | applied automatically on API restart; `user_roles` backfilled (1 row for the sole admin); role CHECK widened; 15 flags seeded | PASS |
+| Regression | every pre-existing e2e assertion and unit test still passes; no existing route changed semantics (`can()` keeps single-role calls working) | PASS |
+| Not verified | entity scope *enforcement* (no entity-bearing records exist until Phase 3); employee/client portals (Phase 5/9) | — |
+
+## Talent Data Bank + Find a Job category strip (23 Dec 2026)
 Environment: local PostgreSQL 16, Ollama (`qwen3:8b` extraction/translation, `bge-m3` embeddings), `RESUME_STORAGE_PROVIDER=local`, no ClamAV, no `AI_VISION_MODEL`, no Google OAuth client with the Drive API, `EMAIL_PROVIDER=none`. Reference: `docs/TALENT_DATA_BANK.md`.
 
 | Check | Method | Result |

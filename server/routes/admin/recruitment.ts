@@ -12,10 +12,10 @@ import { listDeliveries, listTemplates, saveTemplate } from '../../services/emai
 import { getExtraction } from '../../services/extraction.js'
 import { authUrl, disconnect, getConnection, googleConfigured, handleCallback, updateConnectionPrefs } from '../../services/google.js'
 import { listJobs, queueStats, retryJob } from '../../services/queue.js'
-import { assertCanViewApplication, can, requirePermission, roles } from '../../services/rbac.js'
+import { assertCanViewApplication, can, heldRoles, requirePermission, type Role } from '../../services/rbac.js'
 import { pipelineBoard, recruitmentReport, recruitmentStats } from '../../services/reports.js'
 import { aiConfigured, listEvaluations, resolveAiProvider } from '../../services/screening.js'
-import { createMember, listMembers, memberInput, resetMemberPassword, updateMember } from '../../services/team.js'
+import { createMember, listMembers, memberInput, memberPatch, resetMemberPassword, updateMember } from '../../services/team.js'
 import { availability, cancelInterview, decide, getAutomation, kanbanStages, moveStage, requestRescreen, rescheduleInterview, saveAutomation, scheduleInterview, sideStages } from '../../services/workflow.js'
 
 const uuid = z.object({ id: z.string().uuid() })
@@ -25,7 +25,7 @@ const page = z.object({ page: z.coerce.number().int().min(1).default(1), limit: 
 export function recruitmentRoutes(ctx: AppContext) {
   const r = Router()
   const me = (req: { session: { adminId?: string } }) => req.session.adminId!
-  const role = (req: { session: { role?: (typeof roles)[number] } }) => req.session.role
+  const role = (req: { session?: { role?: Role; roles?: Role[] } }) => heldRoles(req)
 
   // ---- overview / pipeline ----
   r.get('/overview', requirePermission('applications.view'), wrap(async (req, res) => {
@@ -37,7 +37,7 @@ export function recruitmentRoutes(ctx: AppContext) {
     const f = req.query as unknown as z.infer<typeof boardQuery>
     const cards = await pipelineBoard(ctx.db, f)
     let items = cards
-    if (role(req) === 'interviewer') {
+    if (role(req).includes('interviewer') && !can(role(req), 'applications.review')) {
       const mine = await ctx.db.query<{ application_id: string }>('SELECT DISTINCT application_id FROM interviews WHERE interviewer_id = $1', [me(req)])
       const set = new Set(mine.rows.map((x) => x.application_id))
       items = cards.filter((c: { id: string }) => set.has(c.id))
@@ -99,12 +99,12 @@ export function recruitmentRoutes(ctx: AppContext) {
 
   // ---- team ----
   r.get('/team', requirePermission('team.manage'), wrap(async (_req, res) => res.json(await listMembers(ctx.db))))
-  r.post('/team', requirePermission('team.manage'), validate(memberInput), wrap(async (req, res) => res.status(201).json(await createMember(ctx.db, req.body, me(req)))))
-  r.patch('/team/:id', requirePermission('team.manage'), validate(uuid, 'params'), validate(z.object({ name: z.string().trim().min(2).max(120).optional(), role: z.enum(roles).optional(), is_active: z.boolean().optional(), timezone: z.string().max(60).optional() })), wrap(async (req, res) => {
+  r.post('/team', requirePermission('team.manage'), validate(memberInput), wrap(async (req, res) => res.status(201).json(await createMember(ctx.db, req.body, me(req), role(req)))))
+  r.patch('/team/:id', requirePermission('team.manage'), validate(uuid, 'params'), validate(memberPatch), wrap(async (req, res) => {
     if (req.params.id === me(req) && (req.body as { is_active?: boolean }).is_active === false) throw badRequest('You cannot deactivate your own account.')
-    res.json(await updateMember(ctx.db, req.params.id as string, req.body, me(req)))
+    res.json(await updateMember(ctx.db, req.params.id as string, req.body, me(req), role(req)))
   }))
-  r.post('/team/:id/reset-password', requirePermission('team.manage'), validate(uuid, 'params'), wrap(async (req, res) => res.json(await resetMemberPassword(ctx.db, req.params.id as string, me(req)))))
+  r.post('/team/:id/reset-password', requirePermission('team.manage'), validate(uuid, 'params'), wrap(async (req, res) => res.json(await resetMemberPassword(ctx.db, req.params.id as string, me(req), role(req)))))
 
   // ---- semantic matching (bge-m3): discovery and search; results are ranked suggestions, never decisions ----
   r.get('/jobs/:id/semantic-candidates', requirePermission('applications.view'), validate(uuid, 'params'), validate(z.object({ limit: z.coerce.number().int().min(1).max(50).default(20) }), 'query'), wrap(async (req, res) => {

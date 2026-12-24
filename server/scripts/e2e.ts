@@ -8,7 +8,7 @@ const base = process.env.E2E_BASE ?? `http://localhost:${process.env.PORT ?? 878
 // One connection per request: the suite pauses for seconds while the worker runs, and reusing an idle keep-alive socket
 // the server has meanwhile closed surfaces as a spurious ECONNRESET ("fetch failed") that aborts the whole run.
 const rawFetch = globalThis.fetch
-globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
   const headers = new Headers(init?.headers)
   headers.set('connection', 'close')
   return rawFetch(input, { ...init, headers })
@@ -426,6 +426,57 @@ assert((await api(`/api/admin/talent/candidates/${talentCid}`)).status === 200 &
 await api('/api/admin/auth/logout', { method: 'POST' })
 cookie = adminCookie
 await api(`/api/admin/team/${member.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ is_active: false }) })
+
+// ---- Workforce 360 foundation (Phase 1): modules, legal entities, multi-role users, role ceiling, HR workspace ----
+type FeatT = { items: { key: string; enabled: boolean }[] }
+const feats = await (await api('/api/admin/features')).json() as FeatT
+assert(feats.items.length === 15 && feats.items.find((f) => f.key === 'hr_workspace')?.enabled === true && feats.items.find((f) => f.key === 'payroll')?.enabled === false, 'fifteen module switches listed; HR workspace on, payroll off by default')
+r = await api('/api/admin/features/attribution', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: true }) })
+assert(r.status === 200 && ((await j(r)) as { enabled: boolean }).enabled === true, 'super admin can switch a module on')
+assert((await api('/api/admin/features/attribution', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: false }) })).status === 200, 'and off again')
+assert((await api('/api/admin/features/not_a_module', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: true }) })).status === 404, 'unknown module keys are refused')
+r = await api('/api/admin/org/entities', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: `E2E-${String(stamp).slice(-5)}`, name: 'E2E Dyau Test Entity', country: 'in', currency: 'inr', city: 'Bengaluru' }) })
+const entity = await j(r) as { id: string; code: string; country: string; currency: string }
+assert(r.status === 201 && entity.country === 'IN' && entity.currency === 'INR', 'legal entity created with normalised country and currency')
+assert((await api('/api/admin/org/entities', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: entity.code, name: 'dup', country: 'IN', currency: 'INR' }) })).status === 409, 'duplicate entity code rejected')
+r = await api(`/api/admin/org/entities/${entity.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taxId: '29ABCDE1234F1Z5' }) })
+assert(r.status === 200 && ((await j(r)) as { tax_id: string }).tax_id === '29ABCDE1234F1Z5', 'legal entity updated')
+r = await api('/api/admin/team', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `hr-${stamp}@example.com`, name: 'E2E HR Manager', role: 'hr_manager', roles: ['recruiter'] }) })
+const hr = await j(r) as { id: string; tempPassword: string }
+assert(r.status === 201, 'HR manager created with an additional recruiter role')
+assert((await api(`/api/admin/org/users/${hr.id}/scopes`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entityIds: [entity.id] }) })).status === 200, 'HR manager scoped to the entity')
+r = await api('/api/admin/team', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `emp-${stamp}@example.com`, name: 'E2E Employee', role: 'employee' }) })
+const emp = await j(r) as { id: string; tempPassword: string }
+assert(r.status === 201, 'portal-only (employee) account created')
+const superCookie = cookie; cookie = ''
+r = await api('/api/admin/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `emp-${stamp}@example.com`, password: emp.tempPassword }) })
+assert(r.status === 403 && /no workspace/.test(((await j(r)) as { error: string }).error), 'portal-only account is refused at the admin sign-in with a clear message')
+cookie = ''
+r = await api('/api/admin/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `hr-${stamp}@example.com`, password: hr.tempPassword }) })
+const hrLogin = await j(r) as { user: { roles: string[] }; workspace: string }
+assert(r.status === 200 && hrLogin.workspace === '/admin/hr' && hrLogin.user.roles.includes('hr_manager') && hrLogin.user.roles.includes('recruiter'), 'HR manager signs in, lands on the HR workspace, holds both roles')
+const hrMe = await (await api('/api/admin/auth/me')).json() as { user: { roles: string[] } }
+assert(hrMe.user.roles.length === 2, '/auth/me reports every held role')
+const hrOv = await api('/api/admin/hr/overview')
+const ovBody = await j(hrOv) as { counts: { open_requirements: number; talent_bank: number }; mine: { my_open_applications: number }; stages: unknown[] }
+assert(hrOv.status === 200 && typeof ovBody.counts.open_requirements === 'number' && typeof ovBody.counts.talent_bank === 'number' && typeof ovBody.mine.my_open_applications === 'number', 'HR overview returns live counts and the personal row')
+assert((await api('/api/admin/applications?assignedTo=me')).status === 200, 'applications can be filtered to the signed-in recruiter')
+assert((await api('/api/admin/org/entities')).status === 200, 'HR manager reads legal entities')
+assert((await api('/api/admin/team')).status === 200, 'HR manager lists the team')
+assert((await api('/api/admin/team', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `x-${stamp}@example.com`, name: 'E2E Escalation', role: 'admin' }) })).status === 403, 'HR manager cannot create an administrator (role ceiling)')
+assert((await api('/api/admin/team', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `x-${stamp}@example.com`, name: 'E2E Escalation', role: 'recruiter', roles: ['finance_manager'] }) })).status === 403, 'nor smuggle a finance role in as an additional role')
+assert((await api(`/api/admin/team/${member.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roles: ['interviewer'] }) })).status === 200, 'HR manager adds an interviewer role to the viewer account')
+assert((await api(`/api/admin/team/${member.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'admin' }) })).status === 403, 'but cannot promote anyone to administrator')
+assert((await api('/api/admin/integrations/sourcing_feed', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: { SOURCING_FEED_NAME: 'x' } }) })).status === 403, 'HR manager cannot change integrations')
+assert((await api('/api/admin/features/payroll', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: true }) })).status === 403, 'HR manager cannot switch modules')
+assert((await api(`/api/admin/applications/${app.applicationId}/decision`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'hold', reason: 'e2e hr hold' }) })).status !== 403, 'HR manager can record screening decisions')
+await api('/api/admin/auth/logout', { method: 'POST' })
+cookie = superCookie
+r = await api('/api/admin/features/hr_workspace', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: false }) })
+assert(r.status === 200 && (await api('/api/admin/hr/overview')).status === 403, 'switching the HR workspace off darkens its API')
+assert((await api('/api/admin/features/hr_workspace', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: true }) })).status === 200 && (await api('/api/admin/hr/overview')).status === 200, 'and on again restores it')
+await api(`/api/admin/team/${hr.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ is_active: false }) })
+await api(`/api/admin/team/${emp.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ is_active: false }) })
 
 const report = await (await api('/api/admin/reports?days=1')).json() as { conversion: { hired: number }; perJob: { id: string }[] }
 assert(report.conversion.hired >= 1 && report.perJob.some((x) => x.id === job.id), 'reports computed from database')

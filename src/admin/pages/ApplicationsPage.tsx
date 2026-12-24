@@ -37,8 +37,9 @@ function ApplicationList() {
   const status = params.get('status') ?? ''
   const jobId = params.get('jobId') ?? ''
   const q = params.get('q') ?? ''
+  const mine = params.get('assignedTo') === 'me'
   const [draft, setDraft] = useState(q)
-  const { data, error, reload } = useAsync(() => admin.applications({ page, status: status || undefined, jobId: jobId || undefined, q: q || undefined }), [page, status, jobId, q])
+  const { data, error, reload } = useAsync(() => admin.applications({ page, status: status || undefined, jobId: jobId || undefined, q: q || undefined, assignedTo: mine ? 'me' : undefined }), [page, status, jobId, q, mine])
   useAutoReload(reload, Boolean(data?.items.some((a) => screeningInProgress(a.ai_status))))
   const jobs = useAsync(() => admin.allJobs(), [])
   const upd = (patch: Record<string, string>) => {
@@ -52,11 +53,12 @@ function ApplicationList() {
   }
   return (
     <Card>
-      <form onSubmit={(e: FormEvent) => { e.preventDefault(); upd({ q: draft }) }} className="mb-3 grid gap-2 md:grid-cols-[1fr_12rem_14rem_auto]">
+      <form onSubmit={(e: FormEvent) => { e.preventDefault(); upd({ q: draft }) }} className="mb-3 grid gap-2 md:grid-cols-[1fr_12rem_14rem_auto_auto]">
         <In placeholder="Search name or email" value={draft} onChange={(e) => setDraft(e.target.value)} />
         <Sel value={status} onChange={(e) => upd({ status: e.target.value })}><option value="">All stages</option>{appStatuses.map((s) => <option key={s} value={s}>{stageLabels[s]}</option>)}</Sel>
         <Sel value={jobId} onChange={(e) => upd({ jobId: e.target.value })}><option value="">All jobs</option>{(jobs.data ?? []).map((j) => <option key={j.id} value={j.id}>{j.title}</option>)}</Sel>
         <Btn type="submit" variant="secondary">Search</Btn>
+        <Btn type="button" variant={mine ? 'primary' : 'secondary'} aria-pressed={mine} onClick={() => upd({ assignedTo: mine ? '' : 'me' })}>{mine ? 'Assigned to me' : 'All recruiters'}</Btn>
       </form>
       {error && <Alert>{error}</Alert>}
       <Table head={['Candidate', 'Role', 'Stage', 'Score', 'CV', 'Submitted']} empty="No applications match.">
